@@ -8,6 +8,17 @@ from app.scanner import _test_ip, scan_batch
 
 
 class DomainFaultStoreTests(unittest.TestCase):
+    def test_candidate_failure_waits_for_and_records_secondary_verification(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = DomainFaultStore(Path(directory) / "faults.sqlite3")
+            store.record_candidate_failure("ipv60", "2001:db8::1", "three hosts failed")
+            self.assertEqual(len(store.pending_candidates("ipv60")), 1)
+            store.record_candidate_failure("ipv60", "2001:db8::1", "failed again")
+            self.assertEqual(store.pending_candidates("ipv60")[0]["occurrences"], 2)
+            store.resolve_candidate("ipv60", "2001:db8::1")
+            self.assertEqual(store.pending_candidates("ipv60"), [])
+            self.assertEqual(store.recent()[0]["event"], "recovered")
+
     def test_incident_is_aggregated_and_recovery_is_recorded(self):
         with tempfile.TemporaryDirectory() as directory:
             store = DomainFaultStore(Path(directory) / "faults.sqlite3")
