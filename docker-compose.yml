@@ -25,6 +25,6 @@ services:
       SCHEDULER_ENABLED: "true"
     volumes:
       - ./data:/data
-      - ${XMAN_SETTINGS_FILE_HOST:?Set XMAN_SETTINGS_FILE_HOST to XMan config/settings.yaml}:/config/settings.yaml:ro
+      - /share/CACHEDEV1_DATA/Container/xray-manager/config/settings.yaml:/config/settings.yaml:ro
     security_opt:
       - no-new-privileges:true
