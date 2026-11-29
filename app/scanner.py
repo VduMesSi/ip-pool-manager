@@ -63,9 +63,11 @@ def _test_once(ip, host, path, timeout):
         }
     except (OSError, ssl.SSLError, ValueError) as exc:
         category = None
-        if stage == "tls" and tcp_ms is not None:
+        if stage == "tls" and isinstance(exc, ssl.SSLError):
             category = "tls_sni"
-        elif stage == "http" and tls_ms is not None:
+        elif stage == "http" and (
+            status is not None or str(exc) in ("invalid HTTP status line", "HTTP status line too long")
+        ):
             category = "http_host"
         return {
             "ok": False, "tcp_ms": tcp_ms, "tls_ms": tls_ms,
@@ -97,6 +99,7 @@ def _test_ip(ip, hosts, path, attempts, timeout, latency_limit):
             "ttfb_ms": None, "https_ms": None, "status": "",
             "host": host, "domain_fault": domain_fault, "error": error,
             "qualified": False,
+            "failure_stage": next((x.get("stage") for x in samples if not x["ok"]), None),
         }
     avg = lambda key: sum(x[key] for x in good) / len(good)
     latency = avg("tcp_ms")
@@ -107,6 +110,7 @@ def _test_ip(ip, hosts, path, attempts, timeout, latency_limit):
         "https_ms": avg("https_ms"), "status": 200, "host": host,
         "domain_fault": domain_fault, "error": error,
         "qualified": not domain_fault and len(good) == attempts and latency <= latency_limit,
+        "failure_stage": next((x.get("stage") for x in samples if not x["ok"]), None),
     }
 
 
@@ -139,12 +143,32 @@ def scan_batch(ips, hosts, path, attempts, concurrency, timeout, latency_limit,
         for item in results:
             host = item["host"]
             if item.get("domain_fault"):
-                by_host[host] = (item["domain_fault"], item.get("error", ""))
+                entry = by_host.setdefault(host, {"faults": [], "healthy": False})
+                entry["faults"].append((item["domain_fault"], item.get("error", "")))
             elif item.get("received", 0) == attempts:
-                by_host.setdefault(host, None)
-        for host, fault in by_host.items():
-            if fault:
-                fault_store.report(family, host, fault[0], fault[1])
-            else:
+                by_host.setdefault(host, {"faults": [], "healthy": False})["healthy"] = True
+        for host, state in by_host.items():
+            if state["faults"]:
+                categories = [item[0] for item in state["faults"]]
+                category = categories[0]
+                message = state["faults"][0][1]
+                if len(state["faults"]) >= 3:
+                    category = "test_domain_unavailable"
+                    message = f"{len(state['faults'])} IPv6 targets failed this domain; first error: {message}"
+                fault_store.report(family, host, category, message)
+            elif state["healthy"]:
                 fault_store.report(family, host, None, "")
+
+        tcp_failures = [
+            item for item in results
+            if item.get("failure_stage") == "tcp" and not item.get("domain_fault")
+        ]
+        if tcp_failures:
+            examples = ", ".join(item["ip"] for item in tcp_failures[:3])
+            fault_store.report(
+                family, "IPv6 TCP/443", "ipv6_connect",
+                f"{len(tcp_failures)} target connection failures in batch; examples: {examples}",
+            )
+        else:
+            fault_store.report(family, "IPv6 TCP/443", None, "")
     return results
