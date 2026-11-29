@@ -104,8 +104,8 @@ class PoolEngine:
         if not self.scan_lock.acquire(blocking=False):
             return {"ok": False, "reason": "scan_already_running"}
         try:
-            if not HTTPS_TEST_HOSTS[self.family]:
-                return {"ok": False, "reason": "https_test_hosts_not_configured"}
+            if len(HTTPS_TEST_HOSTS[self.family]) < 3:
+                return {"ok": False, "reason": "https_test_requires_three_hosts"}
             if not self.source.is_file():
                 return {"ok": False, "reason": f"source file not found: {self.source}"}
             raw_lines = self.source.read_text(encoding="utf-8-sig").splitlines()
@@ -149,6 +149,14 @@ class PoolEngine:
                 idx = bisect_right(cumulative_ends, offset)
                 previous = cumulative_ends[idx - 1] if idx else 0
                 sampled.append(str(ipaddress.IPv6Address(ranges[idx][0] + offset - previous)))
+            # Recheck a bounded number of candidates that previously exhausted
+            # all three HTTPS domains before spending the remaining scan budget
+            # on fresh random CIDR samples.
+            pending = [
+                item["ip"] for item in self.fault_store.pending_candidates(self.family, limit=300)
+                if valid_ip(item["ip"], 6)
+            ] if self.fault_store is not None else []
+            sampled = list(dict.fromkeys(pending + sampled))[:max(target, len(pending))]
             latency_limit = 185 if self.family == "ipv60" else 120
             results = scan_batch(
                 sampled, HTTPS_TEST_HOSTS[self.family], HTTPS_TEST_PATHS[self.family], HTTPS_ATTEMPTS,
@@ -184,8 +192,8 @@ class PoolEngine:
             self.scan_lock.release()
 
     def refresh(self):
-        if not HTTPS_TEST_HOSTS[self.family]:
-            return {"ok": False, "reason": "https_test_hosts_not_configured"}
+        if len(HTTPS_TEST_HOSTS[self.family]) < 3:
+            return {"ok": False, "reason": "https_test_requires_three_hosts"}
         candidates = self._read_candidates()
         if not candidates:
             return {"ok": False, "reason": "no_valid_candidates"}
