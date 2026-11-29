@@ -6,7 +6,7 @@ from .config import (
     HTTPS_TEST_HOSTS, HTTPS_TEST_PATHS, HTTPS_TIMEOUT,
     HTTPS_ATTEMPTS, HTTPS_CONCURRENCY, POOL_MAX, POOL_MIN,
     ADD_PER_REFRESH, FRESH_TOP, IPV6_SCAN_TARGET, COOLDOWN_MIN,
-    COOLDOWN_MAX, BURN_SECONDS
+    COOLDOWN_MAX, BURN_SECONDS, test_hosts_error
 )
 from .store import JsonStore
 from .scanner import scan_batch, CSV_HEADER
@@ -104,8 +104,9 @@ class PoolEngine:
         if not self.scan_lock.acquire(blocking=False):
             return {"ok": False, "reason": "scan_already_running"}
         try:
-            if len(HTTPS_TEST_HOSTS[self.family]) < 3:
-                return {"ok": False, "reason": "https_test_requires_three_hosts"}
+            config_error = test_hosts_error(self.family, HTTPS_TEST_HOSTS[self.family])
+            if config_error:
+                return {"ok": False, "reason": "invalid_https_test_hosts", "detail": config_error}
             if not self.source.is_file():
                 return {"ok": False, "reason": f"source file not found: {self.source}"}
             raw_lines = self.source.read_text(encoding="utf-8-sig").splitlines()
@@ -192,8 +193,9 @@ class PoolEngine:
             self.scan_lock.release()
 
     def refresh(self):
-        if len(HTTPS_TEST_HOSTS[self.family]) < 3:
-            return {"ok": False, "reason": "https_test_requires_three_hosts"}
+        config_error = test_hosts_error(self.family, HTTPS_TEST_HOSTS[self.family])
+        if config_error:
+            return {"ok": False, "reason": "invalid_https_test_hosts", "detail": config_error}
         candidates = self._read_candidates()
         if not candidates:
             return {"ok": False, "reason": "no_valid_candidates"}

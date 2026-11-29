@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from .config import (DATA_DIR, HTTPS_TEST_HOSTS, HTTPS_TEST_PATHS, HTTPS_TIMEOUT,
-                     HTTPS_ATTEMPTS, HTTPS_CONCURRENCY)
+                     HTTPS_ATTEMPTS, HTTPS_CONCURRENCY, test_hosts_error)
 from .quality import QualityStore
 from .scanner import scan_batch, CSV_HEADER
 
@@ -141,10 +141,9 @@ def _run_batch(engine,ips,batch_no,quality,day):
         raise RuntimeError(f"{engine.family} scan already running; batch skipped")
     try:
         configured_hosts = HTTPS_TEST_HOSTS[engine.family]
-        if engine.family == "ipv6" and len(configured_hosts) != 1:
-            raise RuntimeError("ipv6 scan requires exactly one G1 HTTPS test domain")
-        if engine.family == "ipv60" and len(configured_hosts) < 3:
-            raise RuntimeError("ipv60 scan requires at least three CF HTTPS test domains")
+        config_error = test_hosts_error(engine.family, configured_hosts)
+        if config_error:
+            raise RuntimeError(config_error)
         started=time.monotonic()
         latency_limit=MAX_LATENCY[engine.family]
         results=scan_batch(
@@ -152,16 +151,20 @@ def _run_batch(engine,ips,batch_no,quality,day):
             HTTPS_CONCURRENCY,HTTPS_TIMEOUT,latency_limit,
             fault_store=engine.fault_store, family=engine.family,
         )
-        # Record every attempted address, including failed HTTPS attempts. A
-        # failed sample is stored with 100% loss so it cannot qualify.
+        # Preserve per-IP loss samples. Only confirmed shared test-domain
+        # outages are excluded; an individual G1 TLS/HTTP failure is IP loss.
         for item in results:
+            if engine.family == "ipv60" and item.get("domain_fault"):
+                log.error("%s multi-domain fallback unresolved; IP quality deferred: host=%s error=%s",
+                         engine.family,item.get("host"),item.get("error"))
+                continue
+            if engine.family == "ipv6" and item.get("domain_unavailable"):
+                log.error("G1 test hostname outage confirmed; batch quality deferred: host=%s",
+                         item.get("host"))
+                continue
             latency=item.get("latency")
             if latency is None:
                 latency=latency_limit+1.0
-            if item.get("domain_fault"):
-                log.error("%s test domain fault; IP quality not penalized: host=%s category=%s error=%s",
-                         engine.family,item.get("host"),item.get("domain_fault"),item.get("error"))
-                continue
             quality.record(item["ip"],engine.family,day,latency,item["loss"])
         passed=[item for item in results if item.get("qualified")]
         rows=[]

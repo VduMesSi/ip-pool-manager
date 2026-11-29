@@ -35,11 +35,11 @@ def _test_once(ip, host, path, timeout):
 
         stage = "http"
         request = (
-            f"GET {path} HTTP/1.1\\r\\n"
-            f"Host: {host}\\r\\n"
-            "User-Agent: ip-pool-manager/1.0\\r\\n"
-            "Accept: */*\\r\\n"
-            "Connection: close\\r\\n\\r\\n"
+            f"GET {path} HTTP/1.1\r\n"
+            f"Host: {host}\r\n"
+            "User-Agent: ip-pool-manager/1.0\r\n"
+            "Accept: */*\r\n"
+            "Connection: close\r\n\r\n"
         ).encode("ascii")
         tls.sendall(request)
         line = bytearray()
@@ -220,9 +220,31 @@ def scan_batch(ips, hosts, path, attempts, concurrency, timeout, latency_limit,
         for future in futures:
             results.append(future.result())
 
+    if family == "ipv6":
+        # G1 has one hostname and no fallback. Only treat it as a shared
+        # hostname outage when >=3 distinct IPs fail every HTTPS attempt and
+        # no attempt from any IP succeeds in this batch.
+        host = hosts[0]
+        host_results = [
+            item for item in results
+            if item.get("host") == host and item.get("host_checks")
+        ]
+        fully_failed_ips = {
+            item["ip"] for item in host_results
+            if all(check.get("domain_fault") for check in item["host_checks"])
+        }
+        has_success = any(
+            check.get("ok")
+            for item in host_results
+            for check in item["host_checks"]
+        )
+        domain_unavailable = len(fully_failed_ips) >= 3 and not has_success
+        for item in host_results:
+            item["domain_unavailable"] = domain_unavailable
+
     if fault_store is not None and family:
         by_host = {}
-        pending_ips, resolved_ips, tcp_failures = [], [], []
+        pending_ips, tcp_failures = [], []
         for item in results:
             for check in item.get("host_checks", []):
                 host = check["host"]
@@ -233,8 +255,6 @@ def scan_batch(ips, hosts, path, attempts, concurrency, timeout, latency_limit,
                     by_host.setdefault(host, {"faults": [], "healthy": False})["healthy"] = True
             if item.get("domain_fault") in ("multi_domain_https_failed",):
                 pending_ips.append(item["ip"])
-            elif item.get("host_success"):
-                resolved_ips.append(item["ip"])
             elif item.get("failure_stage") == "tcp":
                 tcp_failures.append(item)
 
@@ -244,8 +264,9 @@ def scan_batch(ips, hosts, path, attempts, concurrency, timeout, latency_limit,
             # and no successful address for that same host in this batch.
             failed_ips = {
                 item["ip"] for item in results
-                if any(check["host"] == host and check.get("domain_fault")
-                       for check in item.get("host_checks", []))
+                if (checks := [check for check in item.get("host_checks", [])
+                               if check.get("host") == host])
+                and all(check.get("domain_fault") for check in checks)
             }
             if len(failed_ips) >= 3 and not state["healthy"]:
                 category, message = state["faults"][0]
@@ -262,16 +283,17 @@ def scan_batch(ips, hosts, path, attempts, concurrency, timeout, latency_limit,
             elif item.get("host_success"):
                 fault_store.resolve_candidate(family, item["ip"])
 
-        if pending_ips:
-            pending_count = len(fault_store.pending_candidates(family, limit=10000))
-            examples = ", ".join(pending_ips[:5])
-            fault_store.report(
-                family, "HTTPS fallback verification", "https_fallback_failed",
-                f"{len(pending_ips)} candidates exhausted HTTPS fallback verification in this batch; "
-                f"{pending_count} awaiting secondary verification. Examples: {examples}",
-            )
-        elif not fault_store.pending_candidates(family, limit=1):
-            fault_store.report(family, "three-domain HTTPS fallback", None, "")
+        if family != "ipv6":
+            if pending_ips:
+                pending_count = len(fault_store.pending_candidates(family, limit=10000))
+                examples = ", ".join(pending_ips[:5])
+                fault_store.report(
+                    family, "HTTPS fallback verification", "https_fallback_failed",
+                    f"{len(pending_ips)} candidates exhausted HTTPS fallback verification in this batch; "
+                    f"{pending_count} awaiting secondary verification. Examples: {examples}",
+                )
+            elif not fault_store.pending_candidates(family, limit=1):
+                fault_store.report(family, "three-domain HTTPS fallback", None, "")
 
         if tcp_failures:
             examples = ", ".join(item["ip"] for item in tcp_failures[:3])

@@ -13,6 +13,20 @@ SETTINGS_FILE = Path(os.getenv(
 ))
 SETTINGS_ERROR = None
 
+def test_hosts_error(family, hosts):
+    """Validate the configured HTTPS test-host count for one pool."""
+    if family == "ipv60":
+        return None if len(hosts) >= 3 else (
+            f"ipv60 requires at least 3 valid CF test hosts; found {len(hosts)}"
+        )
+    if family == "ipv6":
+        return None if len(hosts) == 1 else (
+            f"ipv6 requires exactly 1 valid G1 test host; found {len(hosts)}"
+        )
+    return f"unknown IP pool family: {family}"
+
+
+
 
 
 def _valid_hosts(values):
