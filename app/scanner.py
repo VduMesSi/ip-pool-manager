@@ -100,6 +100,12 @@ def _test_ip(ip, hosts, path, attempts, timeout, latency_limit):
     }
 
 
+def test_ip(ip, hosts, path, attempts, timeout, latency_limit):
+    if not hosts:
+        raise RuntimeError("HTTPS_TEST_HOSTS is not configured")
+    return _test_ip(ip, hosts, path, attempts, timeout, latency_limit)
+
+
 def scan_batch(ips, hosts, path, attempts, concurrency, timeout, latency_limit):
     if not hosts:
         raise RuntimeError(
