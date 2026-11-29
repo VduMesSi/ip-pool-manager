@@ -146,21 +146,23 @@ def _test_ip(ip, hosts, path, attempts, timeout, latency_limit):
             })
             return result
 
-    all_tcp = all(item["failure_stage"] == "tcp" for item in checked)
+    all_domain_failures = all(item.get("domain_fault") for item in checked)
     host_summary = "; ".join(
         f"{item['host']}: {item.get('error') or item.get('failure_stage') or 'failed'}"
         for item in checked
     )
     sent = attempts * len(checked)
     received = sum(item["received"] for item in checked)
-    if all_tcp:
-        domain_fault, error, failure_stage = None, host_summary, "tcp"
-    else:
+    if all_domain_failures:
         domain_fault = "multi_domain_https_failed"
         error = f"3-domain HTTPS fallback exhausted; pending secondary verification. {host_summary}"
+        failure_stage = "domain"
+    else:
+        domain_fault = None
+        error = host_summary
         failure_stage = next(
-            (item["failure_stage"] for item in checked if item["failure_stage"] != "tcp"),
-            "tls",
+            (item["failure_stage"] for item in checked if not item.get("domain_fault")),
+            "tcp",
         )
     return {
         "ip": ip, "host": primary,
