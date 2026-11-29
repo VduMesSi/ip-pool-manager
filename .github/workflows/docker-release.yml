@@ -22,7 +22,9 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Compile Python sources
-        run: python -m compileall -q app
+        run: python -m compileall -q app tests
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
