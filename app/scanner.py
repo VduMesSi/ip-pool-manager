@@ -12,7 +12,7 @@ CSV_HEADER = [
 ]
 
 
-def _test_once(ip, host, path, timeout, send_sni=True):
+def _test_once(ip, host, path, timeout):
     started = time.monotonic()
     tcp_ms = tls_ms = ttfb_ms = None
     status = None
@@ -27,33 +27,20 @@ def _test_once(ip, host, path, timeout, send_sni=True):
 
         stage = "tls"
         context = ssl.create_default_context()
-        if not send_sni:
-            context.check_hostname = False
-        tls = context.wrap_socket(raw, server_hostname=host if send_sni else None)
+        tls = context.wrap_socket(raw, server_hostname=host)
         raw = None
-        if not send_sni:
-            ssl.match_hostname(tls.getpeercert(), host)
         tls_done = time.monotonic()
         tls_ms = (tls_done - tcp_done) * 1000
         tls.settimeout(timeout)
 
         stage = "http"
-        if send_sni:
-            request = (
-                f"GET {path} HTTP/1.1\r\n"
-                f"Host: {host}\r\n"
-                "User-Agent: ip-pool-manager/1.0\r\n"
-                "Accept: */*\r\n"
-                "Connection: close\r\n\r\n"
-            ).encode("ascii")
-        else:
-            # HTTP/1.0 permits a request without Host; use the server's default vhost.
-            request = (
-                f"GET {path} HTTP/1.0\r\n"
-                "User-Agent: ip-pool-manager/1.0\r\n"
-                "Accept: */*\r\n"
-                "Connection: close\r\n\r\n"
-            ).encode("ascii")
+        request = (
+            f"GET {path} HTTP/1.1\\r\\n"
+            f"Host: {host}\\r\\n"
+            "User-Agent: ip-pool-manager/1.0\\r\\n"
+            "Accept: */*\\r\\n"
+            "Connection: close\\r\\n\\r\\n"
+        ).encode("ascii")
         tls.sendall(request)
         line = bytearray()
         while not line.endswith(b"\n"):
@@ -79,7 +66,7 @@ def _test_once(ip, host, path, timeout, send_sni=True):
         # Once TCP/443 is established, failures belong to the TLS/SNI or
         # HTTP/Host layer. Keep them out of IP TCP-quality penalties; the
         # scanner will try the other configured domains before queuing review.
-        category = ("tls_sni" if send_sni else "tls_no_sni") if stage == "tls" else "http_host" if stage == "http" else None
+        category = "tls_sni" if stage == "tls" else "http_host" if stage == "http" else None
         return {
             "ok": False, "tcp_ms": tcp_ms, "tls_ms": tls_ms,
             "ttfb_ms": ttfb_ms, "status": status, "error": str(exc),
@@ -94,8 +81,8 @@ def _test_once(ip, host, path, timeout, send_sni=True):
                     pass
 
 
-def _test_host_round(ip, host, path, attempts, timeout, latency_limit, send_sni=True):
-    samples = [_test_once(ip, host, path, timeout, send_sni=send_sni) for _ in range(attempts)]
+def _test_host_round(ip, host, path, attempts, timeout, latency_limit):
+    samples = [_test_once(ip, host, path, timeout) for _ in range(attempts)]
     good = [item for item in samples if item["ok"]]
     domain_errors = [item for item in samples if item.get("domain_fault")]
     failure_stage = next((item.get("stage") for item in samples if not item["ok"]), None)
@@ -114,7 +101,7 @@ def _test_host_round(ip, host, path, attempts, timeout, latency_limit, send_sni=
             "ttfb_ms": None, "https_ms": None, "status": "",
         }
     return {
-        "host": host, "host_success": host_success, "send_sni": send_sni,
+        "host": host, "host_success": host_success,
         "qualified": host_success and metrics["latency"] <= latency_limit,
         "sent": attempts,
         "loss": (attempts - len(good)) * 100.0 / attempts,
@@ -188,75 +175,18 @@ def _test_ip(ip, hosts, path, attempts, timeout, latency_limit):
     }
 
 
-def _test_tcp_latency(ip, attempts=3, timeout=3.0):
-    """Measure only IPv6 TCP/443 connect latency; no TLS or HTTP is attempted."""
-    samples = []
-    for _ in range(attempts):
-        started = time.monotonic()
-        sock = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
-        try:
-            sock.settimeout(timeout)
-            sock.connect((ip, 443, 0, 0))
-            samples.append((time.monotonic() - started) * 1000)
-        except OSError:
-            samples.append(None)
-        finally:
-            sock.close()
-    good = [value for value in samples if value is not None]
-    latency = sum(good) / len(good) if good else None
-    loss = (attempts - len(good)) * 100.0 / attempts
-    return {
-        "sent": attempts, "received": len(good), "loss": loss,
-        "latency": latency, "tcp_ms": latency,
-        "qualified": False, "quality_sample": True,
-        "verification_mode": "tcp_only",
-    }
-
 
 def _test_ipv6_g1(ip, host, path, timeout, latency_limit):
-    # G pool policy: three SNI attempts, then three no-SNI attempts.
-    sni = _test_host_round(ip, host, path, 3, timeout, latency_limit, send_sni=True)
-    checked = [sni]
-    if sni["host_success"]:
-        result = dict(sni)
-        result.update({
-            "ip": ip, "hosts_tried": [host], "fallback_used": False,
-            "host_checks": sni["host_checks"], "sent": 3, "received": 3,
-            "loss": 0.0, "domain_fault": None, "error": "",
-            "failure_stage": None, "verification_mode": "sni",
-        })
-        return result
-
-    no_sni = _test_host_round(ip, host, path, 3, timeout, latency_limit, send_sni=False)
-    checked.append(no_sni)
-    all_checks = [check for item in checked for check in item["host_checks"]]
-    if no_sni["host_success"]:
-        result = dict(no_sni)
-        result.update({
-            "ip": ip, "hosts_tried": [host], "fallback_used": True,
-            "host_checks": all_checks, "sent": 3, "received": 3,
-            "loss": 0.0, "domain_fault": None, "error": "",
-            "failure_stage": None, "verification_mode": "no_sni",
-        })
-        return result
-
-    # Both HTTPS modes failed. For G1 only, fall back to three TCP/443
-    # measurements. These are valid daily IPv6 quality samples, but are
-    # deliberately not HTTPS-qualified and are not written to the fresh-pass CSV.
-    tcp = _test_tcp_latency(ip, attempts=3, timeout=timeout)
-    errors = "; ".join(
-        f"{'SNI' if item['send_sni'] else 'no-SNI'}: {item.get('error') or item.get('failure_stage') or 'failed'}"
-        for item in checked
-    )
-    return {
-        "ip": ip, "host": host, "hosts_tried": [host],
-        "host_checks": all_checks,
-        "tls_ms": None, "ttfb_ms": None, "https_ms": None, "status": "",
-        "domain_fault": None, "https_domain_fault": "multi_mode_https_failed",
-        "error": errors, "failure_stage": "tcp_only",
-        "host_success": False, "fallback_used": True,
-        **tcp,
-    }
+    # Keep the G1 pool's original simple CFST-style HTTPS probe:
+    # three TCP/TLS(SNI)/HTTP(Host) attempts, each requiring HTTP 200.
+    result = _test_host_round(ip, host, path, 3, timeout, latency_limit)
+    result.update({
+        "ip": ip,
+        "hosts_tried": [host],
+        "fallback_used": False,
+        "verification_mode": "https",
+    })
+    return result
 
 
 def test_ip(ip, hosts, path, attempts, timeout, latency_limit):
@@ -301,7 +231,7 @@ def scan_batch(ips, hosts, path, attempts, concurrency, timeout, latency_limit,
                     entry["faults"].append((check["domain_fault"], check.get("error", "")))
                 elif check.get("ok"):
                     by_host.setdefault(host, {"faults": [], "healthy": False})["healthy"] = True
-            if item.get("domain_fault") in ("multi_domain_https_failed", "multi_mode_https_failed"):
+            if item.get("domain_fault") in ("multi_domain_https_failed",):
                 pending_ips.append(item["ip"])
             elif item.get("host_success"):
                 resolved_ips.append(item["ip"])
