@@ -16,6 +16,8 @@ if len(HTTPS_TEST_HOSTS["ipv60"]) < 3:
         "ipv60", "XMan settings.yaml", "dns_config",
         f"cf1.domains 与 cf2.domains 合并后需要至少 3 个有效域名，当前为 {len(HTTPS_TEST_HOSTS['ipv60'])}",
     )
+else:
+    domain_faults.report("ipv60", "XMan settings.yaml", None, "")
 engines = {family: PoolEngine(family, DATA_DIR, domain_faults) for family in ("ipv60", "ipv6")}
 
 
