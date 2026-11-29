@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
-from .config import DATA_DIR, API_TOKEN, SCHEDULER_ENABLED, HTTPS_TEST_HOSTS
+from .config import DATA_DIR, API_TOKEN, SCHEDULER_ENABLED, HTTPS_TEST_HOSTS, SETTINGS_ERROR
 from .engine import PoolEngine
 from .faults import DomainFaultStore
 from .scheduler import start_scheduler, stop_scheduler, run_full_cycle
@@ -14,7 +14,7 @@ domain_faults = DomainFaultStore(DATA_DIR / "quality" / "domain_faults.sqlite3")
 if len(HTTPS_TEST_HOSTS["ipv60"]) < 3:
     domain_faults.report(
         "ipv60", "XMan settings.yaml", "dns_config",
-        f"cf1.domains 与 cf2.domains 合并后需要至少 3 个有效域名，当前为 {len(HTTPS_TEST_HOSTS['ipv60'])}",
+        SETTINGS_ERROR or f"cf1.domains 与 cf2.domains 合并后需要至少 3 个有效域名，当前为 {len(HTTPS_TEST_HOSTS['ipv60'])}",
     )
 else:
     domain_faults.report("ipv60", "XMan settings.yaml", None, "")
@@ -60,6 +60,7 @@ def health():
         "scheduler_timezone": "Asia/Taipei",
         "scheduler_run_times": ["07:30", "13:30", "19:30"],
         "test_hosts": {family: list(hosts) for family, hosts in HTTPS_TEST_HOSTS.items()},
+        "settings_error": SETTINGS_ERROR,
     }
 
 
@@ -70,6 +71,7 @@ def status(authorization: str | None = Header(default=None)):
         **{family: engine.status() for family, engine in engines.items()},
         "domain_faults": domain_faults.recent(20),
         "test_hosts": {family: list(hosts) for family, hosts in HTTPS_TEST_HOSTS.items()},
+        "settings_error": SETTINGS_ERROR,
     }
 
 
