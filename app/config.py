@@ -53,15 +53,15 @@ def _load_settings_domains():
         return _valid_hosts(hosts)
 
     cf_hosts = collect(("cf1", "cf2"))
-    g_hosts = collect(("g1", "g2"))
+    g_hosts = collect(("g1",))
     errors = []
     if len(cf_hosts) < 3:
         errors.append(
             f"cf1.domains + cf2.domains require at least 3 valid hosts; found {len(cf_hosts)}"
         )
-    if len(g_hosts) < 3:
+    if len(g_hosts) != 1:
         errors.append(
-            f"g1.domains + g2.domains require at least 3 valid hosts; found {len(g_hosts)}"
+            f"g1.domains requires exactly 1 valid host for ipv6 scanning; found {len(g_hosts)}"
         )
     SETTINGS_ERROR = "; ".join(errors) if errors else None
     return {"ipv60": cf_hosts, "ipv6": g_hosts}
