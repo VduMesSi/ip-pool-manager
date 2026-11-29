@@ -15,20 +15,24 @@ def _test_once(ip, host, path, timeout):
     started = time.monotonic()
     tcp_ms = tls_ms = ttfb_ms = None
     status = None
-    raw = None
-    tls = None
+    raw = tls = None
+    stage = "tcp"
     try:
         raw = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
         raw.settimeout(timeout)
         raw.connect((ip, 443, 0, 0))
         tcp_done = time.monotonic()
         tcp_ms = (tcp_done - started) * 1000
+
+        stage = "tls"
         context = ssl.create_default_context()
         tls = context.wrap_socket(raw, server_hostname=host)
         raw = None
         tls_done = time.monotonic()
         tls_ms = (tls_done - tcp_done) * 1000
         tls.settimeout(timeout)
+
+        stage = "http"
         request = (
             f"GET {path} HTTP/1.1\r\n"
             f"Host: {host}\r\n"
@@ -37,16 +41,16 @@ def _test_once(ip, host, path, timeout):
             "Connection: close\r\n\r\n"
         ).encode("ascii")
         tls.sendall(request)
-        line = b""
+        line = bytearray()
         while not line.endswith(b"\n"):
-            chunk = tls.recv(1)
+            chunk = tls.recv(256)
             if not chunk:
                 raise OSError("connection closed before HTTP status")
-            line += chunk
+            line.extend(chunk)
             if len(line) > 4096:
                 raise OSError("HTTP status line too long")
         ttfb_ms = (time.monotonic() - tls_done) * 1000
-        parts = line.decode("iso-8859-1", "replace").strip().split()
+        parts = bytes(line).decode("iso-8859-1", "replace").strip().split()
         if len(parts) < 2 or not parts[0].startswith("HTTP/"):
             raise OSError("invalid HTTP status line")
         status = int(parts[1])
@@ -55,64 +59,69 @@ def _test_once(ip, host, path, timeout):
         return {
             "ok": True, "tcp_ms": tcp_ms, "tls_ms": tls_ms,
             "ttfb_ms": ttfb_ms, "https_ms": (time.monotonic() - started) * 1000,
-            "status": status,
+            "status": status, "stage": "complete",
         }
     except (OSError, ssl.SSLError, ValueError) as exc:
+        category = None
+        if stage == "tls" and tcp_ms is not None:
+            category = "tls_sni"
+        elif stage == "http" and tls_ms is not None:
+            category = "http_host"
         return {
             "ok": False, "tcp_ms": tcp_ms, "tls_ms": tls_ms,
             "ttfb_ms": ttfb_ms, "status": status, "error": str(exc),
+            "stage": stage, "domain_fault": category,
         }
     finally:
-        try:
-            if raw is not None:
-                raw.close()
-        except OSError:
-            pass
-        try:
-            if tls is not None:
-                tls.close()
-        except OSError:
-            pass
+        for sock in (tls, raw):
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
 
 
 def _test_ip(ip, hosts, path, attempts, timeout, latency_limit):
-    # A stable host per IP keeps its daily quality measurements comparable.
+    # Stable SNI/Host assignment keeps daily measurements comparable.
     host = hosts[int(ipaddress.IPv6Address(ip)) % len(hosts)]
     samples = [_test_once(ip, host, path, timeout) for _ in range(attempts)]
+    domain_errors = [x for x in samples if x.get("domain_fault")]
     good = [x for x in samples if x["ok"]]
     loss = (attempts - len(good)) * 100.0 / attempts
+    domain_fault = domain_errors[0].get("domain_fault") if domain_errors else None
+    error = domain_errors[0].get("error") if domain_errors else None
     if not good:
         return {
             "ip": ip, "sent": attempts, "received": 0, "loss": loss,
             "latency": None, "tcp_ms": None, "tls_ms": None,
-            "ttfb_ms": None, "https_ms": None, "status": "", "host": host,
+            "ttfb_ms": None, "https_ms": None, "status": "",
+            "host": host, "domain_fault": domain_fault, "error": error,
+            "qualified": False,
         }
     avg = lambda key: sum(x[key] for x in good) / len(good)
-    # Keep the historical latency thresholds comparable to CFST TCP connect latency.
-    # TLS and HTTP timings are recorded separately; HTTPS success is still mandatory.
     latency = avg("tcp_ms")
     return {
         "ip": ip, "sent": attempts, "received": len(good), "loss": loss,
         "latency": latency, "tcp_ms": avg("tcp_ms"),
-        "tls_ms": avg("tls_ms"), "ttfb_ms": avg("ttfb_ms"), "https_ms": avg("https_ms"),
-        "status": 200, "host": host,
-        "qualified": len(good) == attempts and latency <= latency_limit,
+        "tls_ms": avg("tls_ms"), "ttfb_ms": avg("ttfb_ms"),
+        "https_ms": avg("https_ms"), "status": 200, "host": host,
+        "domain_fault": domain_fault, "error": error,
+        "qualified": not domain_fault and len(good) == attempts and latency <= latency_limit,
     }
 
 
 def test_ip(ip, hosts, path, attempts, timeout, latency_limit):
     if not hosts:
-        raise RuntimeError("HTTPS_TEST_HOSTS is not configured")
+        raise RuntimeError("HTTPS test hosts are not configured")
     return _test_ip(ip, hosts, path, attempts, timeout, latency_limit)
 
 
-def scan_batch(ips, hosts, path, attempts, concurrency, timeout, latency_limit):
+def scan_batch(ips, hosts, path, attempts, concurrency, timeout, latency_limit,
+               fault_store=None, family=None):
     if not hosts:
-        raise RuntimeError(
-            "HTTPS_TEST_HOSTS is not configured; set one or more valid test hostnames"
-        )
+        raise RuntimeError("HTTPS test hosts are not configured")
     if not path.startswith("/") or any(c in path for c in "\r\n"):
-        raise ValueError("HTTPS_TEST_PATH must be an absolute URL path")
+        raise ValueError("HTTPS test path must be an absolute URL path")
     if attempts < 1 or concurrency < 1 or timeout <= 0:
         raise ValueError("invalid HTTPS scan parameters")
     results = []
@@ -123,4 +132,19 @@ def scan_batch(ips, hosts, path, attempts, concurrency, timeout, latency_limit):
         ]
         for future in futures:
             results.append(future.result())
+
+    # A TLS/SNI or HTTP Host failure belongs to the test domain, not the IP.
+    if fault_store is not None and family:
+        by_host = {}
+        for item in results:
+            host = item["host"]
+            if item.get("domain_fault"):
+                by_host[host] = (item["domain_fault"], item.get("error", ""))
+            elif item.get("received", 0) == attempts:
+                by_host.setdefault(host, None)
+        for host, fault in by_host.items():
+            if fault:
+                fault_store.report(family, host, fault[0], fault[1])
+            else:
+                fault_store.report(family, host, None, "")
     return results
