@@ -26,7 +26,7 @@ async def lifespan(app: FastAPI):
             await stop_scheduler(tasks)
 
 
-app = FastAPI(title="NAS IP Pool Manager", version="0.5.0", lifespan=lifespan)
+app = FastAPI(title="NAS IP Pool Manager", version="0.6.0", lifespan=lifespan)
 
 
 def authorize(authorization: str | None):
@@ -46,7 +46,7 @@ def health():
     return {
         "ok": True,
         "service": "nas-ip-pool-manager",
-        "version": "0.5.0",
+        "version": "0.6.0",
         "scheduler_enabled": SCHEDULER_ENABLED,
         "scheduler_timezone": "Asia/Taipei",
         "scheduler_run_times": ["07:30", "13:30", "19:30"],
