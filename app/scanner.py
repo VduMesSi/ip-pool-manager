@@ -63,13 +63,10 @@ def _test_once(ip, host, path, timeout):
             "status": status, "stage": "complete",
         }
     except (OSError, ssl.SSLError, ValueError) as exc:
-        category = None
-        if stage == "tls" and isinstance(exc, ssl.SSLError):
-            category = "tls_sni"
-        elif stage == "http" and (
-            status is not None or str(exc) in ("invalid HTTP status line", "HTTP status line too long")
-        ):
-            category = "http_host"
+        # Once TCP/443 is established, failures belong to the TLS/SNI or
+        # HTTP/Host layer. Keep them out of IP TCP-quality penalties; the
+        # scanner will try the other configured domains before queuing review.
+        category = "tls_sni" if stage == "tls" else "http_host" if stage == "http" else None
         return {
             "ok": False, "tcp_ms": tcp_ms, "tls_ms": tls_ms,
             "ttfb_ms": ttfb_ms, "status": status, "error": str(exc),
