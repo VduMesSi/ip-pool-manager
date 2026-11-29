@@ -64,8 +64,8 @@ def _test_once(ip, host, path, timeout):
         }
     except (OSError, ssl.SSLError, ValueError) as exc:
         # Once TCP/443 is established, failures belong to the TLS/SNI or
-        # HTTP/Host layer. Keep them out of IP TCP-quality penalties; the
-        # scanner will try the other configured domains before queuing review.
+        # HTTP/Host layer rather than basic IP reachability. The caller may
+        # try configured fallback domains where that pool's policy allows it.
         category = "tls_sni" if stage == "tls" else "http_host" if stage == "http" else None
         return {
             "ok": False, "tcp_ms": tcp_ms, "tls_ms": tls_ms,
