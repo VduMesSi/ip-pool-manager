@@ -1,11 +1,8 @@
 import ipaddress
-import logging
 import socket
 import ssl
 import time
 from concurrent.futures import ThreadPoolExecutor
-
-log = logging.getLogger("ip-pool.scanner")
 
 CSV_HEADER = [
     "IP 地址", "已发送", "已接收", "丢包率", "平均延迟",
@@ -110,7 +107,7 @@ def test_ip(ip, hosts, path, attempts, timeout, latency_limit):
 def scan_batch(ips, hosts, path, attempts, concurrency, timeout, latency_limit):
     if not hosts:
         raise RuntimeError(
-            "HTTPS_TEST_HOSTS is not configured; set one or more valid Cloudflare-proxied hostnames"
+            "HTTPS_TEST_HOSTS is not configured; set one or more valid test hostnames"
         )
     if not path.startswith("/") or any(c in path for c in "\r\n"):
         raise ValueError("HTTPS_TEST_PATH must be an absolute URL path")
