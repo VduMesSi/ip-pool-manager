@@ -27,11 +27,24 @@ class XManSettingsDomainTests(unittest.TestCase):
             ("good.example.net",),
         )
 
-    def test_g_hosts_are_ipv6_only_fixed_list(self):
-        self.assertEqual(
-            config.G_TEST_HOSTS,
-            ("ix.ausie.de5.net", "idy.tasentry.de5.net", "dx.fruyo.dpdns.org"),
-        )
+    def test_cf_and_g_hosts_are_loaded_from_shared_settings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.yaml"
+            path.write_text(
+                "cf1:\\n  domains:\\n    - cf1.example.net\\n    - cf2.example.net\\n"
+                "cf2:\\n  domains:\\n    - cf3.example.net\\n"
+                "g1:\\n  domains:\\n    - g1.example.net\\n    - g2.example.net\\n"
+                "g2:\\n  domains:\\n    - g3.example.net\\n",
+                encoding="utf-8",
+            )
+            with patch.object(config, "SETTINGS_FILE", path):
+                hosts = config._load_settings_domains()
+            self.assertEqual(hosts["ipv60"], (
+                "cf1.example.net", "cf2.example.net", "cf3.example.net"
+            ))
+            self.assertEqual(hosts["ipv6"], (
+                "g1.example.net", "g2.example.net", "g3.example.net"
+            ))
 
 
 if __name__ == "__main__":
