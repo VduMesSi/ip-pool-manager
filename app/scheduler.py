@@ -8,7 +8,7 @@ import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from .config import (DATA_DIR, HTTPS_TEST_HOSTS, HTTPS_TEST_PATH, HTTPS_TIMEOUT,
+from .config import (DATA_DIR, HTTPS_TEST_HOSTS, HTTPS_TEST_PATHS, HTTPS_TIMEOUT,
                      HTTPS_ATTEMPTS, HTTPS_CONCURRENCY)
 from .quality import QualityStore
 from .scanner import scan_batch, CSV_HEADER
@@ -138,7 +138,7 @@ def _run_batch(engine,ips,batch_no,quality,day):
         started=time.monotonic()
         latency_limit=MAX_LATENCY[engine.family]
         results=scan_batch(
-            ips,HTTPS_TEST_HOSTS[engine.family],HTTPS_TEST_PATH,HTTPS_ATTEMPTS,
+            ips,HTTPS_TEST_HOSTS[engine.family],HTTPS_TEST_PATHS[engine.family],HTTPS_ATTEMPTS,
             HTTPS_CONCURRENCY,HTTPS_TIMEOUT,latency_limit,
         )
         # Record every attempted address, including failed HTTPS attempts. A
