@@ -218,12 +218,20 @@ def scan_batch(ips, hosts, path, attempts, concurrency, timeout, latency_limit,
                 tcp_failures.append(item)
 
         for host, state in by_host.items():
-            if state["faults"]:
+            # A single candidate failing one SNI is not enough to declare the
+            # domain down. Require failures from >=3 distinct IPv6 addresses
+            # and no successful address for that same host in this batch.
+            failed_ips = {
+                item["ip"] for item in results
+                if any(check["host"] == host and check.get("domain_fault")
+                       for check in item.get("host_checks", []))
+            }
+            if len(failed_ips) >= 3 and not state["healthy"]:
                 category, message = state["faults"][0]
-                if len(state["faults"]) >= 3:
-                    category = "test_domain_unavailable"
-                    message = f"{len(state['faults'])} IPv6 targets failed this domain; first error: {message}"
-                fault_store.report(family, host, category, message)
+                fault_store.report(
+                    family, host, "test_domain_unavailable",
+                    f"{len(failed_ips)} IPv6 candidates failed this domain; first error: {message}",
+                )
             elif state["healthy"]:
                 fault_store.report(family, host, None, "")
 
