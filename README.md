@@ -65,17 +65,14 @@ IPv4 不参与扫描和池管理。所有新测试目标均从用户配置的自
 
 ## HTTPS 域名配置
 
-在 Compose 项目的 `.env` 中设置：
+CF 域名直接读取共享挂载的 XMan `config/settings.yaml`，不再要求在 `.env` 重复维护：
 
-```dotenv
-IP_POOL_API_TOKEN=你的API令牌
-HTTPS_TEST_HOSTS_IPV60=cf节点实际使用的域名1,cf节点实际使用的域名2
-HTTPS_TEST_HOSTS_IPV6=g节点实际使用的域名1,g节点实际使用的域名2
-HTTPS_TEST_PATH_IPV60=/cdn-cgi/trace
-HTTPS_TEST_PATH_IPV6=/
-```
+- `ipv60`：读取 `cf1.domains` 与 `cf2.domains`，合并去重。
+- `ipv6`：使用固定 G 系列域名：`ix.ausie.de5.net`、`idy.tasentry.de5.net`、`dx.fruyo.dpdns.org`。
+- 每个 IP 依据 IPv6 数值稳定选择一个域名，避免每天更换 SNI/Host 造成质量数据不可比。
+- Compose 将 `./config/settings.yaml` 只读挂载到容器 `/config/settings.yaml`。
 
-域名不能填写示例占位文字。请使用真实可通过对应 IPv6 地址访问、TLS 证书匹配且返回 HTTP 200 的域名。可为每个池配置多个域名，程序会按 IP 稳定选择其中一个，以便每日质量数据保持可比。
+测试域名必须与实际服务证书及 HTTP Host 配置匹配，并在相应测试路径返回 HTTP 200。域名 TLS/SNI 或 HTTP Host 故障会单独记录，不会把域名故障计入 IP 的七日质量考核；同一域名的重复故障会聚合，恢复后会生成恢复事件。域名故障记录保存在 `/data/quality/domain_faults.sqlite3`，XMan 管理页面的「近期运行故障」会读取并显示。
 
 ## API
 
