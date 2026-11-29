@@ -61,6 +61,52 @@ class ScannerDomainClassificationTests(unittest.TestCase):
         self.assertEqual(len(sink.events), 1)
         self.assertEqual(sink.events[0][2], "http_host")
 
+    @patch("app.scanner._test_ip")
+    def test_repeated_failures_mark_test_domain_unavailable(self, test_ip):
+        test_ip.side_effect = [
+            {"ip": f"2001:db8::{i}", "host": "cf.example.net",
+             "sent": 1, "received": 0, "loss": 100.0,
+             "domain_fault": "tls_sni", "error": "TLS alert", "qualified": False}
+            for i in range(1, 4)
+        ]
+
+        class FaultSink:
+            def __init__(self):
+                self.events = []
+
+            def report(self, *args):
+                self.events.append(args)
+
+        sink = FaultSink()
+        scan_batch(
+            [f"2001:db8::{i}" for i in range(1, 4)],
+            ("cf.example.net",), "/", 1, 3, 1.0, 185,
+            fault_store=sink, family="ipv60",
+        )
+        self.assertEqual(sink.events[0][2], "test_domain_unavailable")
+
+    @patch("app.scanner._test_ip")
+    def test_tcp_connect_failures_are_reported_as_ipv6_connect_faults(self, test_ip):
+        test_ip.return_value = {
+            "ip": "2001:db8::1", "host": "cf.example.net",
+            "sent": 1, "received": 0, "loss": 100.0,
+            "failure_stage": "tcp", "qualified": False,
+        }
+
+        class FaultSink:
+            def __init__(self):
+                self.events = []
+
+            def report(self, *args):
+                self.events.append(args)
+
+        sink = FaultSink()
+        scan_batch(
+            ["2001:db8::1"], ("cf.example.net",), "/", 1, 1, 1.0, 185,
+            fault_store=sink, family="ipv60",
+        )
+        self.assertEqual(sink.events[0][2], "ipv6_connect")
+
 
 if __name__ == "__main__":
     unittest.main()
