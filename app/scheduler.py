@@ -140,8 +140,11 @@ def _run_batch(engine,ips,batch_no,quality,day):
     if not engine.scan_lock.acquire(blocking=False):
         raise RuntimeError(f"{engine.family} scan already running; batch skipped")
     try:
-        if len(HTTPS_TEST_HOSTS[engine.family]) < 3:
-            raise RuntimeError("three HTTPS test domains are required for primary plus two fallbacks")
+        configured_hosts = HTTPS_TEST_HOSTS[engine.family]
+        if engine.family == "ipv6" and len(configured_hosts) != 1:
+            raise RuntimeError("ipv6 scan requires exactly one G1 HTTPS test domain")
+        if engine.family == "ipv60" and len(configured_hosts) < 3:
+            raise RuntimeError("ipv60 scan requires at least three CF HTTPS test domains")
         started=time.monotonic()
         latency_limit=MAX_LATENCY[engine.family]
         results=scan_batch(
