@@ -33,10 +33,11 @@ def ip_weight(m):
     return ((ok + 1) / (ok + fail + 2)) / (float(lat) + 30.0)
 
 class PoolEngine:
-    def __init__(self, family: str, data_dir: Path):
+    def __init__(self, family: str, data_dir: Path, fault_store=None):
         if family not in FAMILIES:
             raise ValueError("unknown pool family")
         self.family = family
+        self.fault_store = fault_store
         self.version = 4 if family == "ipv4" else 6
         self.paths = FAMILIES[family]
         self.base = data_dir / family
@@ -151,7 +152,8 @@ class PoolEngine:
             latency_limit = 185 if self.family == "ipv60" else 120
             results = scan_batch(
                 sampled, HTTPS_TEST_HOSTS[self.family], HTTPS_TEST_PATHS[self.family], HTTPS_ATTEMPTS,
-                HTTPS_CONCURRENCY, HTTPS_TIMEOUT, latency_limit
+                HTTPS_CONCURRENCY, HTTPS_TIMEOUT, latency_limit,
+                fault_store=self.fault_store, family=self.family,
             )
             qualified = [r for r in results if r.get("qualified")]
             rows = []
@@ -226,6 +228,7 @@ class PoolEngine:
                 [ip for ip, _ in batch], HTTPS_TEST_HOSTS[self.family], HTTPS_TEST_PATHS[self.family],
                 HTTPS_ATTEMPTS, HTTPS_CONCURRENCY, HTTPS_TIMEOUT,
                 185 if self.family == "ipv60" else 120,
+                fault_store=self.fault_store, family=self.family,
             )
             passed = {item["ip"] for item in checks if item.get("qualified")}
             for ip, lat in batch:
