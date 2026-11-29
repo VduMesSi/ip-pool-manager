@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 CSV_HEADER = [
     "IP 地址", "已发送", "已接收", "丢包率", "平均延迟",
     "下载速度(MB/s)", "地区码", "TCP连接(ms)", "TLS握手(ms)",
-    "HTTP首字节(ms)", "HTTP状态码", "测试域名",
+    "HTTP首字节(ms)", "HTTPS总耗时(ms)", "HTTP状态码", "测试域名",
 ]
 
 
@@ -85,14 +85,16 @@ def _test_ip(ip, hosts, path, attempts, timeout, latency_limit):
         return {
             "ip": ip, "sent": attempts, "received": 0, "loss": loss,
             "latency": None, "tcp_ms": None, "tls_ms": None,
-            "ttfb_ms": None, "status": "", "host": host,
+            "ttfb_ms": None, "https_ms": None, "status": "", "host": host,
         }
     avg = lambda key: sum(x[key] for x in good) / len(good)
-    latency = avg("https_ms")
+    # Keep the historical latency thresholds comparable to CFST TCP connect latency.
+    # TLS and HTTP timings are recorded separately; HTTPS success is still mandatory.
+    latency = avg("tcp_ms")
     return {
         "ip": ip, "sent": attempts, "received": len(good), "loss": loss,
         "latency": latency, "tcp_ms": avg("tcp_ms"),
-        "tls_ms": avg("tls_ms"), "ttfb_ms": avg("ttfb_ms"),
+        "tls_ms": avg("tls_ms"), "ttfb_ms": avg("ttfb_ms"), "https_ms": avg("https_ms"),
         "status": 200, "host": host,
         "qualified": len(good) == attempts and latency <= latency_limit,
     }
