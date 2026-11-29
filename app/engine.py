@@ -159,7 +159,7 @@ class PoolEngine:
                 rows.append([
                     r["ip"], r["sent"], r["received"], f'{r["loss"]:.2f}%',
                     f'{r["latency"]:.2f}', "", "", f'{r["tcp_ms"]:.2f}',
-                    f'{r["tls_ms"]:.2f}', f'{r["ttfb_ms"]:.2f}',
+                    f'{r["tls_ms"]:.2f}', f'{r["ttfb_ms"]:.2f}', f'{r["https_ms"]:.2f}',
                     r["status"], r["host"],
                 ])
             temp = self.result.with_name(f".{self.result.name}.tmp")
