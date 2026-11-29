@@ -14,7 +14,7 @@ services:
       HTTPS_TEST_PATH_IPV6: ${HTTPS_TEST_PATH_IPV6:-/}
       HTTPS_ATTEMPTS: "4"
       HTTPS_CONCURRENCY: "20"
-      HTTPS_TIMEOUT: "5"
+      HTTPS_TIMEOUT: "3"
       POOL_MAX: "30"
       POOL_MIN: "12"
       ADD_PER_REFRESH: "5"
