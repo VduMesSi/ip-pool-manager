@@ -182,6 +182,8 @@ class PoolEngine:
             self.scan_lock.release()
 
     def refresh(self):
+        if not HTTPS_TEST_HOSTS[self.family]:
+            return {"ok": False, "reason": "https_test_hosts_not_configured"}
         candidates = self._read_candidates()
         if not candidates:
             return {"ok": False, "reason": "no_valid_candidates"}
