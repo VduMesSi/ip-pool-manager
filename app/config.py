@@ -9,7 +9,10 @@ HTTPS_TEST_HOSTS = {
     "ipv60": tuple(x.strip().lower() for x in os.getenv("HTTPS_TEST_HOSTS_IPV60", os.getenv("HTTPS_TEST_HOSTS", "")).split(",") if x.strip()),
     "ipv6": tuple(x.strip().lower() for x in os.getenv("HTTPS_TEST_HOSTS_IPV6", os.getenv("HTTPS_TEST_HOSTS", "")).split(",") if x.strip()),
 }
-HTTPS_TEST_PATH = os.getenv("HTTPS_TEST_PATH", "/cdn-cgi/trace")
+HTTPS_TEST_PATHS = {
+    "ipv60": os.getenv("HTTPS_TEST_PATH_IPV60", "/cdn-cgi/trace"),
+    "ipv6": os.getenv("HTTPS_TEST_PATH_IPV6", "/"),
+}
 HTTPS_TIMEOUT = float(os.getenv("HTTPS_TIMEOUT", "5"))
 HTTPS_ATTEMPTS = int(os.getenv("HTTPS_ATTEMPTS", "4"))
 HTTPS_CONCURRENCY = int(os.getenv("HTTPS_CONCURRENCY", "20"))
