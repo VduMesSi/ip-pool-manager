@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app.faults import DomainFaultStore
-from app.scanner import _test_ip, scan_batch
+from app.scanner import _test_ip, _test_once, scan_batch
 
 
 class DomainFaultStoreTests(unittest.TestCase):
@@ -33,6 +33,42 @@ class DomainFaultStoreTests(unittest.TestCase):
 
 
 class ScannerDomainClassificationTests(unittest.TestCase):
+    def test_tls_timeout_after_tcp_connect_is_classified_as_sni_fault(self):
+        class RawSocket:
+            def settimeout(self, timeout): pass
+            def connect(self, address): pass
+            def close(self): pass
+
+        class TLSContext:
+            def wrap_socket(self, raw, server_hostname):
+                raise TimeoutError("TLS handshake timed out")
+
+        with patch("app.scanner.socket.socket", return_value=RawSocket()), \
+             patch("app.scanner.ssl.create_default_context", return_value=TLSContext()):
+            result = _test_once("2001:db8::1", "a.example.net", "/", 1.0)
+        self.assertEqual(result["stage"], "tls")
+        self.assertEqual(result["domain_fault"], "tls_sni")
+
+    def test_http_timeout_after_tls_is_classified_as_host_fault(self):
+        class RawSocket:
+            def settimeout(self, timeout): pass
+            def connect(self, address): pass
+            def close(self): pass
+
+        class TLSSocket:
+            def settimeout(self, timeout): pass
+            def sendall(self, data): pass
+            def recv(self, size): raise TimeoutError("HTTP response timed out")
+            def close(self): pass
+
+        class TLSContext:
+            def wrap_socket(self, raw, server_hostname): return TLSSocket()
+
+        with patch("app.scanner.socket.socket", return_value=RawSocket()), \
+             patch("app.scanner.ssl.create_default_context", return_value=TLSContext()):
+            result = _test_once("2001:db8::1", "a.example.net", "/", 1.0)
+        self.assertEqual(result["stage"], "http")
+        self.assertEqual(result["domain_fault"], "http_host")
     @patch("app.scanner.random.sample", side_effect=lambda values, count: list(values)[:count])
     @patch("app.scanner._test_once")
     def test_tls_failure_is_domain_fault_not_qualified_ip(self, test_once, _sample):
