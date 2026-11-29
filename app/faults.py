@@ -134,7 +134,7 @@ class DomainFaultStore:
                 SELECT ip,message,first_seen,last_seen,occurrences
                 FROM candidate_verifications
                 WHERE family=? AND status='pending'
-                ORDER BY last_seen DESC LIMIT ?
+                ORDER BY first_seen ASC, last_seen ASC LIMIT ?
             """, (family, limit)).fetchall()
             return [dict(row) for row in rows]
 
