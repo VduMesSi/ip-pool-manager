@@ -1,6 +1,5 @@
-import csv, ipaddress, json, logging, os, random, threading, time
+import csv, ipaddress, json, logging, random, threading, time
 from bisect import bisect_right
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .config import (
@@ -23,13 +22,6 @@ def valid_ip(value, version):
     try:
         return ipaddress.ip_address(value).version == version
     except ValueError:
-        return False
-
-def tcp_ok(ip, port=443, timeout=2.5):
-    try:
-        with socket.create_connection((ip, port), timeout=timeout):
-            return True
-    except OSError:
         return False
 
 def ip_weight(m):
@@ -228,10 +220,14 @@ class PoolEngine:
         batch = fresh[:max(want * 3, want)]
         accepted = []
         if batch and want > 0:
-            with ThreadPoolExecutor(max_workers=SCAN_WORKERS) as executor:
-                checks = list(executor.map(lambda item: tcp_ok(item[0]), batch))
-            for (ip, lat), ok in zip(batch, checks):
-                if ok and len(accepted) < want:
+            checks = scan_batch(
+                [ip for ip, _ in batch], HTTPS_TEST_HOSTS, HTTPS_TEST_PATH,
+                HTTPS_ATTEMPTS, HTTPS_CONCURRENCY, HTTPS_TIMEOUT,
+                185 if self.family == "ipv60" else 120,
+            )
+            passed = {item["ip"] for item in checks if item.get("qualified")}
+            for ip, lat in batch:
+                if ip in passed and len(accepted) < want:
                     accepted.append((ip, lat))
 
         with self.lock:
