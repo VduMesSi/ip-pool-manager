@@ -103,7 +103,7 @@ class PoolEngine:
         if not self.scan_lock.acquire(blocking=False):
             return {"ok": False, "reason": "scan_already_running"}
         try:
-            if not HTTPS_TEST_HOSTS:
+            if not HTTPS_TEST_HOSTS[self.family]:
                 return {"ok": False, "reason": "https_test_hosts_not_configured"}
             if not self.source.is_file():
                 return {"ok": False, "reason": f"source file not found: {self.source}"}
@@ -150,7 +150,7 @@ class PoolEngine:
                 sampled.append(str(ipaddress.IPv6Address(ranges[idx][0] + offset - previous)))
             latency_limit = 185 if self.family == "ipv60" else 120
             results = scan_batch(
-                sampled, HTTPS_TEST_HOSTS, HTTPS_TEST_PATH, HTTPS_ATTEMPTS,
+                sampled, HTTPS_TEST_HOSTS[self.family], HTTPS_TEST_PATH, HTTPS_ATTEMPTS,
                 HTTPS_CONCURRENCY, HTTPS_TIMEOUT, latency_limit
             )
             qualified = [r for r in results if r.get("qualified")]
@@ -172,7 +172,7 @@ class PoolEngine:
             finally:
                 temp.unlink(missing_ok=True)
             log.info("%s native HTTPS scan: targets=%d passed=%d hosts=%d",
-                     self.family, len(sampled), len(qualified), len(HTTPS_TEST_HOSTS))
+                     self.family, len(sampled), len(qualified), len(HTTPS_TEST_HOSTS[self.family]))
             return {"ok": True, "targets": len(sampled), "candidates": len(qualified),
                     "failed": len(results) - len(qualified)}
         except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
@@ -221,7 +221,7 @@ class PoolEngine:
         accepted = []
         if batch and want > 0:
             checks = scan_batch(
-                [ip for ip, _ in batch], HTTPS_TEST_HOSTS, HTTPS_TEST_PATH,
+                [ip for ip, _ in batch], HTTPS_TEST_HOSTS[self.family], HTTPS_TEST_PATH,
                 HTTPS_ATTEMPTS, HTTPS_CONCURRENCY, HTTPS_TIMEOUT,
                 185 if self.family == "ipv60" else 120,
             )
