@@ -188,7 +188,7 @@ def _append_permanent_candidates(engine,quality):
             log.exception("could not read %s result CSV while appending permanent candidates",engine.family)
     for ip,lat in quality.active(engine.family):
         if ip not in existing:
-            existing[ip]=(lat,0.0,[ip,"","","",f"{lat:.2f}","","","","","","",""])
+            existing[ip]=(lat,0.0,[ip,"","","",f"{lat:.2f}","","","","","","","",""])
     rows=(row for _,(_,_,row) in sorted(existing.items(),key=lambda x:x[1][0]))
     _write_csv_atomic(engine.result,header,rows)
 
