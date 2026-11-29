@@ -108,7 +108,7 @@ def _write_csv_atomic(path,header,rows):
 def _parse_csv(path,family):
     with path.open("r",encoding="utf-8-sig",newline="") as f: rows=list(csv.reader(f))
     if not rows or len(rows[0])<5 or rows[0][4].strip()!="平均延迟":
-        raise RuntimeError(f"unexpected CFST CSV format: {path}")
+        raise RuntimeError(f"unexpected HTTPS result CSV format: {path}")
     out={}
     for row in rows[1:]:
         if len(row)<5: continue
@@ -174,7 +174,7 @@ def _run_batch(engine,ips,batch_no,quality,day):
         engine.scan_lock.release()
 
 def _append_permanent_candidates(engine,quality):
-    header=["IP 地址","已发送","已接收","丢包率","平均延迟","下载速度(MB/s)","地区码"]
+    header=CSV_HEADER
     existing={}
     if engine.result.is_file():
         try:
@@ -183,7 +183,7 @@ def _append_permanent_candidates(engine,quality):
             log.exception("could not read %s result CSV while appending permanent candidates",engine.family)
     for ip,lat in quality.active(engine.family):
         if ip not in existing:
-            existing[ip]=(lat,0.0,[ip,"","","",f"{lat:.2f}","",""])
+            existing[ip]=(lat,0.0,[ip,"","","",f"{lat:.2f}","","","","","","",""])
     rows=(row for _,(_,_,row) in sorted(existing.items(),key=lambda x:x[1][0]))
     _write_csv_atomic(engine.result,header,rows)
 
