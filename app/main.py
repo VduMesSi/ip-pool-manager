@@ -3,13 +3,15 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
-from .config import DATA_DIR, API_TOKEN, SCHEDULER_ENABLED
+from .config import DATA_DIR, API_TOKEN, SCHEDULER_ENABLED, HTTPS_TEST_HOSTS
 from .engine import PoolEngine
+from .faults import DomainFaultStore
 from .scheduler import start_scheduler, stop_scheduler, run_full_cycle
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-engines = {family: PoolEngine(family, DATA_DIR) for family in ("ipv60", "ipv6")}
+domain_faults = DomainFaultStore(DATA_DIR / "quality" / "domain_faults.sqlite3")
+engines = {family: PoolEngine(family, DATA_DIR, domain_faults) for family in ("ipv60", "ipv6")}
 
 
 @asynccontextmanager
@@ -46,18 +48,22 @@ def health():
     return {
         "ok": True,
         "service": "nas-ip-pool-manager",
-        "version": "0.6.0",
+        "version": "0.7.0",
         "scheduler_enabled": SCHEDULER_ENABLED,
         "scheduler_timezone": "Asia/Taipei",
         "scheduler_run_times": ["07:30", "13:30", "19:30"],
+        "test_hosts": {family: list(hosts) for family, hosts in HTTPS_TEST_HOSTS.items()},
     }
 
 
 @app.get("/api/v1/status")
 def status(authorization: str | None = Header(default=None)):
     authorize(authorization)
-    return {**{family: engine.status() for family, engine in engines.items()},
-            }
+    return {
+        **{family: engine.status() for family, engine in engines.items()},
+        "domain_faults": domain_faults.recent(20),
+        "test_hosts": {family: list(hosts) for family, hosts in HTTPS_TEST_HOSTS.items()},
+    }
 
 
 @app.get("/api/v1/{family}/pool")
@@ -119,3 +125,9 @@ def mark_result(family: str, payload: ResultInput,
     except (ValueError, KeyError) as e:
         raise HTTPException(400, str(e))
     return {"ok": True}
+
+
+@app.get("/api/v1/faults/recent")
+def recent_faults(authorization: str | None = Header(default=None)):
+    authorize(authorization)
+    return {"events": domain_faults.recent(20)}
