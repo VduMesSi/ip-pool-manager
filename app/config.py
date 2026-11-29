@@ -33,8 +33,7 @@ def _valid_hosts(values):
 
 def _load_cf_hosts():
     if not SETTINGS_FILE.is_file():
-        legacy = os.getenv("HTTPS_TEST_HOSTS_IPV60", os.getenv("HTTPS_TEST_HOSTS", ""))
-        return _valid_hosts(legacy.split(",")) if legacy else ()
+        return ()
     try:
         settings = yaml.safe_load(SETTINGS_FILE.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as exc:
