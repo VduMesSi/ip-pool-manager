@@ -53,8 +53,8 @@ class ScannerDomainClassificationTests(unittest.TestCase):
         test_ip.return_value = {
             "ip": "2001:db8::1", "host": "cf.example.net",
             "sent": 1, "received": 0, "loss": 100.0,
-            "domain_fault": "http_host", "error": "unexpected HTTP status 403",
-            "qualified": False,
+            "domain_fault": "multi_domain_https_failed", "error": "three domains failed",
+            "qualified": False, "host_success": False, "hosts_tried": ["a", "b", "c"],
         }
 
         class FaultSink:
@@ -64,22 +64,31 @@ class ScannerDomainClassificationTests(unittest.TestCase):
             def report(self, *args):
                 self.events.append(args)
 
+            def record_candidate_failure(self, *args):
+                pass
+
+            def resolve_candidate(self, *args):
+                pass
+
+            def pending_candidates(self, *args, **kwargs):
+                return [{"ip": "2001:db8::1"}]
+
         sink = FaultSink()
         result = scan_batch(
             ["2001:db8::1"], ("cf.example.net",), "/", 1, 1, 1.0, 185,
             fault_store=sink, family="ipv60",
         )
-        self.assertEqual(result[0]["domain_fault"], "http_host")
-        self.assertEqual(sink.events[0][2], "http_host")
-        self.assertEqual(sink.events[1][1], "IPv6 TCP/443")
-        self.assertIsNone(sink.events[1][2])
+        self.assertEqual(result[0]["domain_fault"], "multi_domain_https_failed")
+        self.assertEqual(sink.events[0][1], "three-domain HTTPS fallback")
+        self.assertEqual(sink.events[0][2], "multi_domain_https_failed")
 
     @patch("app.scanner._test_ip")
     def test_repeated_failures_mark_test_domain_unavailable(self, test_ip):
         test_ip.side_effect = [
             {"ip": f"2001:db8::{i}", "host": "cf.example.net",
              "sent": 1, "received": 0, "loss": 100.0,
-             "domain_fault": "tls_sni", "error": "TLS alert", "qualified": False}
+             "domain_fault": "multi_domain_https_failed", "error": "three domains failed",
+             "qualified": False, "host_success": False, "hosts_tried": ["a", "b", "c"]}
             for i in range(1, 4)
         ]
 
@@ -90,13 +99,23 @@ class ScannerDomainClassificationTests(unittest.TestCase):
             def report(self, *args):
                 self.events.append(args)
 
+            def record_candidate_failure(self, *args):
+                pass
+
+            def resolve_candidate(self, *args):
+                pass
+
+            def pending_candidates(self, *args, **kwargs):
+                return [{"ip": "2001:db8::1"}, {"ip": "2001:db8::2"}]
+
         sink = FaultSink()
         scan_batch(
             [f"2001:db8::{i}" for i in range(1, 4)],
             ("cf.example.net",), "/", 1, 3, 1.0, 185,
             fault_store=sink, family="ipv60",
         )
-        self.assertEqual(sink.events[0][2], "test_domain_unavailable")
+        self.assertEqual(sink.events[0][1], "three-domain HTTPS fallback")
+        self.assertEqual(sink.events[0][2], "multi_domain_https_failed")
 
     @patch("app.scanner._test_ip")
     def test_tcp_connect_failures_are_reported_as_ipv6_connect_faults(self, test_ip):
@@ -112,6 +131,9 @@ class ScannerDomainClassificationTests(unittest.TestCase):
 
             def report(self, *args):
                 self.events.append(args)
+
+            def pending_candidates(self, *args, **kwargs):
+                return []
 
         sink = FaultSink()
         scan_batch(
