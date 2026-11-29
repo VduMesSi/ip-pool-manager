@@ -1,14 +1,16 @@
-import csv, ipaddress, json, logging, os, random, socket, subprocess, threading, time
+import csv, ipaddress, json, logging, os, random, threading, time
 from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .config import (
-    CFST_BIN, SCAN_TIMEOUT, SCAN_WORKERS, POOL_MAX, POOL_MIN,
-    ADD_PER_REFRESH, FRESH_TOP, SAMPLE_RATIO, IPV6_SCAN_TARGET, COOLDOWN_MIN,
+    SCAN_WORKERS, HTTPS_TEST_HOSTS, HTTPS_TEST_PATH, HTTPS_TIMEOUT,
+    HTTPS_ATTEMPTS, HTTPS_CONCURRENCY, POOL_MAX, POOL_MIN,
+    ADD_PER_REFRESH, FRESH_TOP, IPV6_SCAN_TARGET, COOLDOWN_MIN,
     COOLDOWN_MAX, BURN_SECONDS
 )
 from .store import JsonStore
+from .scanner import scan_batch, CSV_HEADER
 
 log = logging.getLogger("ip-pool")
 
@@ -76,7 +78,7 @@ class PoolEngine:
             }
 
     def _read_candidates(self, result_path=None):
-        """Read CFST CSV, retaining only valid IPs of this engine's address family."""
+        """Read successful native HTTPS scan results from the compatible CSV."""
         rows_out = []
         path = Path(result_path) if result_path else self.result
         if not path.exists():
@@ -87,60 +89,42 @@ class PoolEngine:
         except Exception:
             log.exception("%s result CSV read failed: %s", self.family, path)
             return rows_out
-
-        if not rows:
+        if not rows or len(rows[0]) < 5 or rows[0][4].strip() != "平均延迟":
+            log.error("%s HTTPS result CSV has an unexpected header", self.family)
             return rows_out
-
-        # XIU2/CFST CSV: IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地区码
-        # Average latency is the fifth column (zero-based index 4).
-        header = [x.strip().lstrip("\ufeff") for x in rows[0]]
-        if len(header) < 5 or not (header[0].lower().startswith("ip") or "IP" in header[0]):
-            log.error("%s CFST CSV has an unexpected header: %s", self.family, header)
-            return rows_out
-
+        best = {}
         for row in rows[1:]:
-            if not row or len(row) < 5 or not row[0].strip():
+            if len(row) < 5:
                 continue
             ip = row[0].strip()
             if not valid_ip(ip, self.version):
                 continue
             try:
-                lat = float(row[4])
-                if not (0 < lat <= 60000):
-                    continue
+                latency = float(row[4])
             except (ValueError, TypeError):
                 continue
-            rows_out.append((ip, lat))
-
-        best = {}
-        for ip, lat in rows_out:
-            best[ip] = min(lat, best.get(ip, float("inf")))
+            if latency > 0:
+                best[ip] = min(latency, best.get(ip, float("inf")))
         return list(best.items())
 
     def run_scan(self, force=False):
         if not self.scan_lock.acquire(blocking=False):
             return {"ok": False, "reason": "scan_already_running"}
-        scan_input = self.base / f".{self.family}.cfst_input.tmp.txt"
-        scan_output = self.base / f".{self.family}.cfst_result.tmp.csv"
         try:
-            if not CFST_BIN.is_file():
-                return {"ok": False, "reason": f"CFST binary not found: {CFST_BIN}"}
-            if not os.access(CFST_BIN, os.X_OK):
-                return {"ok": False, "reason": f"CFST binary is not executable: {CFST_BIN}"}
+            if not HTTPS_TEST_HOSTS:
+                return {"ok": False, "reason": "https_test_hosts_not_configured"}
             if not self.source.is_file():
                 return {"ok": False, "reason": f"source file not found: {self.source}"}
-
             raw_lines = self.source.read_text(encoding="utf-8-sig").splitlines()
-            lines, invalid = [], []
-            seen = set()
+            lines, invalid, seen = [], [], set()
             for raw in raw_lines:
                 value = raw.strip()
                 if not value or value.startswith("#"):
                     continue
                 try:
                     network = ipaddress.ip_network(value, strict=False)
-                    if network.version != self.version:
-                        raise ValueError("address family mismatch")
+                    if network.version != 6:
+                        raise ValueError("IPv6 CIDR required")
                     normalized = str(network)
                 except ValueError:
                     invalid.append(value)
@@ -148,100 +132,60 @@ class PoolEngine:
                 if normalized not in seen:
                     seen.add(normalized)
                     lines.append(normalized)
-
             if invalid:
-                return {"ok": False, "reason": "source_contains_invalid_or_wrong_family_entries",
+                return {"ok": False, "reason": "source_contains_invalid_or_non_ipv6_entries",
                         "invalid_count": len(invalid), "invalid_examples": invalid[:5]}
-            if len(lines) < 2:
-                return {"ok": False, "reason": "source file has fewer than 2 valid entries"}
-
-            if self.version == 6:
-                # Sample individual addresses uniformly from the union of all source CIDRs.
-                # Collapse overlapping/adjacent networks first to avoid duplicate weighting.
-                networks = [ipaddress.ip_network(value) for value in lines]
-                merged = list(ipaddress.collapse_addresses(networks))
-                ranges = []
-                cumulative_ends = []
-                total_addresses = 0
-                for network in merged:
-                    start = int(network.network_address)
-                    count = network.num_addresses
-                    total_addresses += count
-                    ranges.append((start, count))
-                    cumulative_ends.append(total_addresses)
-
-                target = min(max(1, IPV6_SCAN_TARGET), total_addresses)
-                if target == total_addresses:
-                    offsets = list(range(total_addresses))
-                else:
-                    selected_offsets = set()
-                    while len(selected_offsets) < target:
-                        selected_offsets.add(random.randrange(total_addresses))
-                    offsets = sorted(selected_offsets)
-
-                sampled = []
-                for offset in offsets:
-                    range_index = bisect_right(cumulative_ends, offset)
-                    previous_end = cumulative_ends[range_index - 1] if range_index else 0
-                    start, _ = ranges[range_index]
-                    sampled.append(str(ipaddress.IPv6Address(start + offset - previous_end)))
-
-                log.info(
-                    "ipv6 address sampling: %d source CIDRs, %d merged ranges, "
-                    "%s addresses available, %d unique addresses selected",
-                    len(lines), len(merged), total_addresses, len(sampled)
-                )
+            if not lines:
+                return {"ok": False, "reason": "source_file_has_no_valid_ipv6_cidrs"}
+            networks = list(ipaddress.collapse_addresses(ipaddress.ip_network(x) for x in lines))
+            ranges, cumulative_ends, total_addresses = [], [], 0
+            for network in networks:
+                ranges.append((int(network.network_address), network.num_addresses))
+                total_addresses += network.num_addresses
+                cumulative_ends.append(total_addresses)
+            target = min(max(1, IPV6_SCAN_TARGET), total_addresses)
+            if target == total_addresses:
+                offsets = list(range(total_addresses))
             else:
-                k = max(2, min(len(lines), int(len(lines) * SAMPLE_RATIO)))
-                sampled = random.sample(lines, k) if k < len(lines) else lines
-
-            # CFST accepts one IP/CIDR per line. IPv6 input is now individual addresses.
-            scan_input.write_text("\n".join(sampled) + "\n", encoding="utf-8")
-            scan_output.unlink(missing_ok=True)
-
-            # Use an explicit temporary output so a failed scan never destroys the last good CSV.
-            cmd = [str(CFST_BIN), "-f", str(scan_input), "-o", str(scan_output),
-                   "-n", "20", "-tl", "180" if self.family == "ipv60" else "120", "-dd", "-tlr", "0", "-p", "0"]
-            log.info("%s CFST scan started (%d source entries, %d test targets)",
-                     self.family, len(lines), len(sampled))
+                selected = set()
+                while len(selected) < target:
+                    selected.add(random.randrange(total_addresses))
+                offsets = sorted(selected)
+            sampled = []
+            for offset in offsets:
+                idx = bisect_right(cumulative_ends, offset)
+                previous = cumulative_ends[idx - 1] if idx else 0
+                sampled.append(str(ipaddress.IPv6Address(ranges[idx][0] + offset - previous)))
+            latency_limit = 185 if self.family == "ipv60" else 120
+            results = scan_batch(
+                sampled, HTTPS_TEST_HOSTS, HTTPS_TEST_PATH, HTTPS_ATTEMPTS,
+                HTTPS_CONCURRENCY, HTTPS_TIMEOUT, latency_limit
+            )
+            qualified = [r for r in results if r.get("qualified")]
+            rows = []
+            for r in sorted(qualified, key=lambda x: x["latency"]):
+                rows.append([
+                    r["ip"], r["sent"], r["received"], f'{r["loss"]:.2f}%',
+                    f'{r["latency"]:.2f}', "", "", f'{r["tcp_ms"]:.2f}',
+                    f'{r["tls_ms"]:.2f}', f'{r["ttfb_ms"]:.2f}',
+                    r["status"], r["host"],
+                ])
+            temp = self.result.with_name(f".{self.result.name}.tmp")
             try:
-                p = subprocess.run(cmd, cwd=str(self.base), capture_output=True,
-                                   timeout=SCAN_TIMEOUT, check=False)
-            except subprocess.TimeoutExpired:
-                return {"ok": False, "reason": "scan_timeout"}
-            except OSError as e:
-                log.exception("%s CFST process could not start", self.family)
-                return {"ok": False, "reason": "cfst_start_failed", "detail": str(e)}
-
-            stdout = p.stdout.decode("utf-8", "replace")[-2000:]
-            stderr = p.stderr.decode("utf-8", "replace")[-2000:]
-            if p.returncode != 0:
-                return {"ok": False, "reason": "cfst_failed", "returncode": p.returncode,
-                        "stderr": stderr, "stdout": stdout}
-            if not scan_output.is_file():
-                return {"ok": False, "reason": "cfst_output_missing",
-                        "stdout": stdout, "stderr": stderr}
-
-            candidates = self._read_candidates(scan_output)
-            # A valid header-only CSV is a completed scan with no qualifying IPs.
-            try:
-                with scan_output.open("r", encoding="utf-8-sig", newline="") as f:
-                    header = next(csv.reader(f), [])
-            except OSError as e:
-                return {"ok": False, "reason": "cfst_output_unreadable", "detail": str(e)}
-            expected_latency_header = header[4].strip()
-            if (len(header) < 7
-                    or not header[0].strip().lower().startswith("ip")
-                    or expected_latency_header != "平均延迟"):
-                return {"ok": False, "reason": "cfst_output_invalid",
-                        "header": header[:7]}
-
-            scan_output.replace(self.result)
-            return {"ok": True, "candidates": len(candidates),
-                    "stdout": stdout, "stderr": stderr}
-        except (OSError, UnicodeError) as e:
-            log.exception("%s scan preparation or file operation failed", self.family)
-            return {"ok": False, "reason": "scan_io_error", "detail": str(e)}
+                with temp.open("w", encoding="utf-8-sig", newline="") as f:
+                    writer = csv.writer(f)
+                    writer.writerow(CSV_HEADER)
+                    writer.writerows(rows)
+                temp.replace(self.result)
+            finally:
+                temp.unlink(missing_ok=True)
+            log.info("%s native HTTPS scan: targets=%d passed=%d hosts=%d",
+                     self.family, len(sampled), len(qualified), len(HTTPS_TEST_HOSTS))
+            return {"ok": True, "targets": len(sampled), "candidates": len(qualified),
+                    "failed": len(results) - len(qualified)}
+        except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
+            log.exception("%s native HTTPS scan failed", self.family)
+            return {"ok": False, "reason": "https_scan_failed", "detail": str(exc)}
         finally:
             self.scan_lock.release()
 
