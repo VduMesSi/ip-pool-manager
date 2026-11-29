@@ -131,12 +131,12 @@ def _run_batch(engine,ips,batch_no,quality,day):
     if not engine.scan_lock.acquire(blocking=False):
         raise RuntimeError(f"{engine.family} scan already running; batch skipped")
     try:
-        if not HTTPS_TEST_HOSTS:
+        if not HTTPS_TEST_HOSTS[engine.family]:
             raise RuntimeError("HTTPS_TEST_HOSTS is not configured")
         started=time.monotonic()
         latency_limit=MAX_LATENCY[engine.family]
         results=scan_batch(
-            ips,HTTPS_TEST_HOSTS,HTTPS_TEST_PATH,HTTPS_ATTEMPTS,
+            ips,HTTPS_TEST_HOSTS[engine.family],HTTPS_TEST_PATH,HTTPS_ATTEMPTS,
             HTTPS_CONCURRENCY,HTTPS_TIMEOUT,latency_limit,
         )
         # Record every attempted address, including failed HTTPS attempts. A
