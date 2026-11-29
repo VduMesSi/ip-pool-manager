@@ -154,7 +154,7 @@ def _run_batch(engine,ips,batch_no,quality,day):
             rows.append([
                 item["ip"],item["sent"],item["received"],f'{item["loss"]:.2f}%',
                 f'{item["latency"]:.2f}',"","",f'{item["tcp_ms"]:.2f}',
-                f'{item["tls_ms"]:.2f}',f'{item["ttfb_ms"]:.2f}',
+                f'{item["tls_ms"]:.2f}',f'{item["ttfb_ms"]:.2f}',f'{item["https_ms"]:.2f}',
                 item["status"],item["host"],
             ])
         existing={}
