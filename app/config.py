@@ -25,7 +25,7 @@ def _valid_hosts(values):
             continue
         host = value.strip().lower().rstrip(".")
         if (host and len(host) <= 253
-                and re.fullmatch(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}", host)
+                and re.fullmatch(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]{2,63}", host)
                 and host not in output):
             output.append(host)
     return tuple(output)
