@@ -141,7 +141,8 @@ class ScannerDomainClassificationTests(unittest.TestCase):
             ["2001:db8::1"], ("cf.example.net",), "/", 1, 1, 1.0, 185,
             fault_store=sink, family="ipv60",
         )
-        self.assertEqual(sink.events[0][2], "ipv6_connect")
+        self.assertEqual(sink.events[-1][1], "IPv6 TCP/443")
+        self.assertEqual(sink.events[-1][2], "ipv6_connect")
 
     @patch("app.scanner.random.sample", side_effect=lambda values, count: list(values)[:count])
     @patch("app.scanner._test_once")
