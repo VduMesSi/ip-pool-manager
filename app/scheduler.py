@@ -8,8 +8,10 @@ import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from .config import (DATA_DIR, HTTPS_TEST_HOSTS, HTTPS_TEST_PATH, HTTPS_TIMEOUT,\n                     HTTPS_ATTEMPTS, HTTPS_CONCURRENCY)
-from .quality import QualityStore\nfrom .scanner import scan_batch, CSV_HEADER
+from .config import (DATA_DIR, HTTPS_TEST_HOSTS, HTTPS_TEST_PATH, HTTPS_TIMEOUT,
+                     HTTPS_ATTEMPTS, HTTPS_CONCURRENCY)
+from .quality import QualityStore
+from .scanner import scan_batch, CSV_HEADER
 
 log=logging.getLogger("ip-pool.scheduler")
 TZ=ZoneInfo("Asia/Taipei")
