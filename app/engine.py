@@ -221,7 +221,7 @@ class PoolEngine:
         accepted = []
         if batch and want > 0:
             checks = scan_batch(
-                [ip for ip, _ in batch], HTTPS_TEST_HOSTS[self.family], HTTPS_TEST_PATH,
+                [ip for ip, _ in batch], HTTPS_TEST_HOSTS[self.family], HTTPS_TEST_PATHS[self.family],
                 HTTPS_ATTEMPTS, HTTPS_CONCURRENCY, HTTPS_TIMEOUT,
                 185 if self.family == "ipv60" else 120,
             )
