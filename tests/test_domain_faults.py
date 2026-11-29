@@ -33,8 +33,9 @@ class ScannerDomainClassificationTests(unittest.TestCase):
             "2001:db8::1", ("cf.example.net",), "/", 2, 1.0, 185
         )
         self.assertFalse(result["qualified"])
-        self.assertEqual(result["domain_fault"], "tls_sni")
+        self.assertEqual(result["domain_fault"], "multi_domain_https_failed")
         self.assertEqual(result["received"], 0)
+        self.assertEqual(result["hosts_tried"], ["cf.example.net"])
 
     @patch("app.scanner._test_ip")
     def test_scan_batch_reports_domain_fault_without_ip_penalty(self, test_ip):
@@ -107,6 +108,51 @@ class ScannerDomainClassificationTests(unittest.TestCase):
             fault_store=sink, family="ipv60",
         )
         self.assertEqual(sink.events[0][2], "ipv6_connect")
+
+    @patch("app.scanner.random.sample", side_effect=lambda values, count: list(values)[:count])
+    @patch("app.scanner._test_once")
+    def test_fallback_to_second_domain_after_first_domain_fails(self, test_once, _sample):
+        failure = {
+            "ok": False, "tcp_ms": 12.0, "tls_ms": None, "ttfb_ms": None,
+            "https_ms": None, "status": None, "error": "certificate mismatch",
+            "stage": "tls", "domain_fault": "tls_sni",
+        }
+        success = {
+            "ok": True, "tcp_ms": 20.0, "tls_ms": 10.0, "ttfb_ms": 15.0,
+            "https_ms": 45.0, "status": 200, "stage": "complete",
+        }
+        test_once.side_effect = [failure, failure, success, success]
+        result = _test_ip(
+            "2001:db8::1",
+            ("a.example.net", "b.example.net", "c.example.net"),
+            "/", 2, 1.0, 185,
+        )
+        self.assertTrue(result["qualified"])
+        self.assertEqual(result["host"], "b.example.net")
+        self.assertEqual(result["hosts_tried"], ["a.example.net", "b.example.net"])
+        self.assertTrue(result["fallback_used"])
+        self.assertEqual(result["received"], 2)
+        self.assertEqual(result["loss"], 0.0)
+
+    @patch("app.scanner.random.sample", side_effect=lambda values, count: list(values)[:count])
+    @patch("app.scanner._test_once")
+    def test_three_domain_failure_is_pending_secondary_verification(self, test_once, _sample):
+        failure = {
+            "ok": False, "tcp_ms": 12.0, "tls_ms": None, "ttfb_ms": None,
+            "https_ms": None, "status": None, "error": "TLS failure",
+            "stage": "tls", "domain_fault": "tls_sni",
+        }
+        test_once.side_effect = [failure] * 6
+        result = _test_ip(
+            "2001:db8::1",
+            ("a.example.net", "b.example.net", "c.example.net"),
+            "/", 2, 1.0, 185,
+        )
+        self.assertEqual(result["domain_fault"], "multi_domain_https_failed")
+        self.assertEqual(result["hosts_tried"], [
+            "a.example.net", "b.example.net", "c.example.net"
+        ])
+        self.assertIn("pending secondary verification", result["error"])
 
 
 if __name__ == "__main__":
