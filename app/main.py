@@ -11,13 +11,14 @@ from .scheduler import start_scheduler, stop_scheduler, run_full_cycle
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 domain_faults = DomainFaultStore(DATA_DIR / "quality" / "domain_faults.sqlite3")
-if len(HTTPS_TEST_HOSTS["ipv60"]) < 3:
-    domain_faults.report(
-        "ipv60", "XMan settings.yaml", "dns_config",
-        SETTINGS_ERROR or f"cf1.domains 与 cf2.domains 合并后需要至少 3 个有效域名，当前为 {len(HTTPS_TEST_HOSTS['ipv60'])}",
-    )
-else:
-    domain_faults.report("ipv60", "XMan settings.yaml", None, "")
+for family, label in (("ipv60", "CF 系"), ("ipv6", "G 系")):
+    if len(HTTPS_TEST_HOSTS[family]) < 3:
+        domain_faults.report(
+            family, "XMan settings.yaml", "dns_config",
+            SETTINGS_ERROR or f"{label}测试域名需要至少 3 个有效域名，当前为 {len(HTTPS_TEST_HOSTS[family])}",
+        )
+    else:
+        domain_faults.report(family, "XMan settings.yaml", None, "")
 engines = {family: PoolEngine(family, DATA_DIR, domain_faults) for family in ("ipv60", "ipv6")}
 
 
