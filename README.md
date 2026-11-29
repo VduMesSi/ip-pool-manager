@@ -1,10 +1,50 @@
-# NAS IP Pool Manager
+# NAS IPv6 IP Pool Manager
 
-NAS 端 IPv6 地址池管理服务。当前运行模式为两个完全隔离的 IPv6 池：CF1/CF2 专用池（`ipv60`）与其他节点专用池（`ipv6`）。IPv4 不再参与自动扫描调度；原 IPv4 数据目录保留，不删除。
+NAS 端 IPv6 地址池管理服务。维护两个完全隔离的池：
 
-## 双 IPv6 池
+- `ipv60`：CF1/CF2 节点使用
+- `ipv6`：G 系列及其他节点使用
 
-每个池分别维护自己的 CIDR 来源、CFST 结果 CSV、动态池状态 JSON 和独立 SQLite 质量/永久库文件。
+IPv4 不参与扫描和池管理。所有新测试目标均从用户配置的自有 IPv6 CIDR 中随机抽样；不会从 Cloudflare 官方网段生成地址，也不会把历史优质 IP 按比例混入扫描目标。当前池、永久库和 burn 地址会从当轮随机抽样中排除。
+
+## 原生 IPv6 HTTPS 扫描
+
+扫描不再依赖 CloudflareST。Python 原生测试流程：
+
+1. 直接连接待测 IPv6 地址的 TCP/443，不对待测地址做 DNS 解析。
+2. TLS 握手时使用配置的域名作为 SNI，并启用系统 CA 证书验证。
+3. HTTPS 请求头使用相同域名作为 HTTP Host。
+4. 读取 HTTP 状态行，要求状态码为 200。
+5. 分别记录 TCP 建连、TLS 握手、HTTP 首字节和完整请求耗时。
+
+每个地址默认连续测试 4 次；任何一次失败都视为有丢包，不进入合格候选。扫描不执行下载测速。HTTPS 测试域名必须是相应节点实际可用的域名，且其证书与 SNI 匹配；两个池可以配置不同的域名列表和 URL 路径。
+
+## 扫描调度
+
+- 每轮最多测试 3000 个地址，两个池各最多 1500 个；一个池来源不足时，另一个池可补足总量。
+- 每批最多 300 个地址，两个池交替执行。
+- 并发数 20，每个 IP 测试 4 次，超时默认 5 秒。
+- 延迟门槛：`ipv60` 每次完整 HTTPS 请求平均不高于 185ms；`ipv6` 不高于 120ms。
+- 丢包要求为 0%，HTTP 状态码要求为 200。
+- 批次间隔 60 秒。
+- 每批开始前检查三个外网 TCP/443 目标，至少两个可达才继续；最多检查三轮。
+- 每日自动执行 07:30、13:30、19:30（Asia/Taipei）。
+
+## 永久库
+
+两个池分别使用独立 SQLite 数据库：
+
+- `/data/quality/ipv60.sqlite3`
+- `/data/quality/ipv6.sqlite3`
+
+永久库按连续 7 个自然日考核，每日都必须有测试记录、零丢包且达到对应延迟门槛：
+
+- `ipv60`：每日平均 HTTPS 耗时严格低于 165ms
+- `ipv6`：每日平均 HTTPS 耗时严格低于 80ms
+
+只有完整通过 4 次 HTTPS 测试的地址才会写入当轮候选 CSV；所有测试地址（包括失败地址）都会写入每日质量记录，失败或丢包会使当日不合格。手动扫描只生成候选结果，不累计七天永久库质量记录；自动扫描周期负责质量记录、永久库考核和刷新当前池。
+
+## 数据目录
 
 ```text
 /data/
@@ -16,21 +56,26 @@ NAS 端 IPv6 地址池管理服务。当前运行模式为两个完全隔离的 
     ipv6.txt
     result_ipv6.csv
     pool_state_ipv6.json
-  quality/ipv60.sqlite3
-  quality/ipv6.sqlite3
+  quality/
+    ipv60.sqlite3
+    ipv6.sqlite3
 ```
 
-首次启动会自动创建两个空来源文件。请分别将适用于 CF1/CF2 和其他节点的 IPv6 CIDR 写入对应的 `ipv60.txt`、`ipv6.txt`。两个来源文件不可混用。未配置来源时不会启动扫描。\n\n**升级注意：** 旧版本的 `/data/ipv6/` 与新版本其他节点池使用相同路径。新版本会直接读取其中的 `ipv6.txt`、`result_ipv6.csv` 和 `pool_state_ipv6.json`，不会自动迁移、清空或重命名。因此升级前必须备份并检查旧目录；如果旧文件属于 CF1/CF2，不能原样留在 `/data/ipv6/`，应在确认内容后再分别迁移到 `/data/ipv60/`。旧 `/data/quality/ip_quality.sqlite3` 也会保留，但不会自动拆分迁移到两个新质量库。`/data/ipv4/` 仅作为历史数据保留，不参与新调度。
+首次启动会创建空 CIDR 来源文件。请分别把适用于两个池的 IPv6 CIDR 写入 `/data/ipv60/ipv60.txt` 和 `/data/ipv6/ipv6.txt`。
 
-## 扫描策略
+## HTTPS 域名配置
 
-- 每轮最多扫描 3000 个 IPv6 地址，两个池各分配最多 1500 个；若其中一个池地址不足，另一池可补足总量上限。
-- 每批最多 300 个地址，两个池交替执行。
-- CFST 并发 20，TCPing 4 次，延迟上限按池区分：ipv6 为 120ms、ipv60 为 180ms，零丢包过滤，不执行下载测速。
-- 批次间隔 60 秒（1 分钟）。
-- 每批开始前检查三个 TCP/443 目标，至少两个可达即通过；失败时最多重试三轮。
-- CFST 退出码为 0 且未生成 CSV，视为本批零合格地址：不报错、不清空已有结果、不写入伪造质量记录，扫描继续。
-- 两个池使用独立 SQLite 文件；永久资格按连续 7 个自然日、每日平均延迟门槛区分：ipv6 低于 80ms、ipv60 低于 160ms，且零丢包。
+在 Compose 项目的 `.env` 中设置：
+
+```dotenv
+IP_POOL_API_TOKEN=你的API令牌
+HTTPS_TEST_HOSTS_IPV60=cf节点实际使用的域名1,cf节点实际使用的域名2
+HTTPS_TEST_HOSTS_IPV6=g节点实际使用的域名1,g节点实际使用的域名2
+HTTPS_TEST_PATH_IPV60=/cdn-cgi/trace
+HTTPS_TEST_PATH_IPV6=/
+```
+
+域名不能填写示例占位文字。请使用真实可通过对应 IPv6 地址访问、TLS 证书匹配且返回 HTTP 200 的域名。可为每个池配置多个域名，程序会按 IP 稳定选择其中一个，以便每日质量数据保持可比。
 
 ## API
 
@@ -39,9 +84,8 @@ NAS 端 IPv6 地址池管理服务。当前运行模式为两个完全隔离的 
 - `GET /api/v1/status`
 - `GET /api/v1/ipv60/pool`、`GET /api/v1/ipv6/pool`
 - `POST /api/v1/scan-cycle`
-- 两个池均支持原有的 `/{family}/scan`、`refresh`、`scan-refresh`、`result` 接口。
-- `/api/v1/ipv6/pool` 对应其他节点池；`/api/v1/ipv60/pool` 对应 CF1/CF2 专用池。
+- 两个池均支持 `/{family}/scan`、`refresh`、`scan-refresh`、`result`。
 
-## 部署
+## 升级提示
 
-保留 NAS 上现有 `data/` 和 `bin/` 挂载。先备份 `data/`，创建两个来源文件并填入各自 CIDR，再拉取新镜像。不要删除旧的 IPv4 目录。旧 IPv6 目录必须先备份并核对内容，确认归属后再部署，避免把 CF1/CF2 的旧数据误当成其他节点数据。
+升级前备份 NAS 上现有 `data/`。新版本不再需要 CloudflareST 二进制文件和 `./bin:/opt/ip-pool/bin` 挂载；不要删除或覆盖数据目录。旧的 `/data/quality/ip_quality.sqlite3` 会保留，但不会自动拆分迁移到两个新数据库。
