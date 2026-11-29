@@ -74,10 +74,16 @@ def _internet_ok():
         for host in hosts:
             started=time.monotonic()
             try:
-                with socket.create_connection((host,443),timeout=2.0):
-                    successes+=1
-                    log.info("WAN check round %d: %s:443 reachable (%.2fs)",
-                             round_no,host,time.monotonic()-started)
+                addresses=socket.getaddrinfo(host,443,socket.AF_INET6,socket.SOCK_STREAM)
+                if not addresses:
+                    raise OSError("no IPv6 address returned")
+                family,socktype,proto,_,sockaddr=addresses[0]
+                with socket.socket(family,socktype,proto) as conn:
+                    conn.settimeout(2.0)
+                    conn.connect(sockaddr)
+                successes+=1
+                log.info("IPv6 WAN check round %d: %s:443 reachable (%.2fs)",
+                         round_no,host,time.monotonic()-started)
             except OSError as exc:
                 log.warning("WAN check round %d: %s:443 failed after %.2fs: %s",
                             round_no,host,time.monotonic()-started,exc)
