@@ -1,6 +1,5 @@
 import ipaddress
 import logging
-import random
 import socket
 import ssl
 import time
@@ -19,9 +18,11 @@ def _test_once(ip, host, path, timeout):
     started = time.monotonic()
     tcp_ms = tls_ms = ttfb_ms = None
     status = None
-    raw = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
-    raw.settimeout(timeout)
+    raw = None
+    tls = None
     try:
+        raw = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+        raw.settimeout(timeout)
         raw.connect((ip, 443, 0, 0))
         tcp_done = time.monotonic()
         tcp_ms = (tcp_done - started) * 1000
@@ -71,7 +72,7 @@ def _test_once(ip, host, path, timeout):
         except OSError:
             pass
         try:
-            if 'tls' in locals():
+            if tls is not None:
                 tls.close()
         except OSError:
             pass
