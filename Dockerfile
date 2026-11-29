@@ -10,7 +10,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
 
-RUN mkdir -p /data /opt/ip-pool/bin
+RUN mkdir -p /data
 
 EXPOSE 8080
 
