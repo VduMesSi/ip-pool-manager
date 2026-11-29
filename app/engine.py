@@ -3,7 +3,7 @@ from bisect import bisect_right
 from pathlib import Path
 
 from .config import (
-    SCAN_WORKERS, HTTPS_TEST_HOSTS, HTTPS_TEST_PATH, HTTPS_TIMEOUT,
+    SCAN_WORKERS, HTTPS_TEST_HOSTS, HTTPS_TEST_PATHS, HTTPS_TIMEOUT,
     HTTPS_ATTEMPTS, HTTPS_CONCURRENCY, POOL_MAX, POOL_MIN,
     ADD_PER_REFRESH, FRESH_TOP, IPV6_SCAN_TARGET, COOLDOWN_MIN,
     COOLDOWN_MAX, BURN_SECONDS
@@ -150,7 +150,7 @@ class PoolEngine:
                 sampled.append(str(ipaddress.IPv6Address(ranges[idx][0] + offset - previous)))
             latency_limit = 185 if self.family == "ipv60" else 120
             results = scan_batch(
-                sampled, HTTPS_TEST_HOSTS[self.family], HTTPS_TEST_PATH, HTTPS_ATTEMPTS,
+                sampled, HTTPS_TEST_HOSTS[self.family], HTTPS_TEST_PATHS[self.family], HTTPS_ATTEMPTS,
                 HTTPS_CONCURRENCY, HTTPS_TIMEOUT, latency_limit
             )
             qualified = [r for r in results if r.get("qualified")]
