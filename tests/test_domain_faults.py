@@ -33,20 +33,21 @@ class DomainFaultStoreTests(unittest.TestCase):
 
 
 class ScannerDomainClassificationTests(unittest.TestCase):
+    @patch("app.scanner.random.sample", side_effect=lambda values, count: list(values)[:count])
     @patch("app.scanner._test_once")
-    def test_tls_failure_is_domain_fault_not_qualified_ip(self, test_once):
+    def test_tls_failure_is_domain_fault_not_qualified_ip(self, test_once, _sample):
         test_once.return_value = {
             "ok": False, "tcp_ms": 15.0, "tls_ms": None,
             "ttfb_ms": None, "status": None, "error": "certificate verify failed",
             "stage": "tls", "domain_fault": "tls_sni",
         }
         result = _test_ip(
-            "2001:db8::1", ("cf.example.net",), "/", 2, 1.0, 185
+            "2001:db8::1", ("a.example.net", "b.example.net", "c.example.net"), "/", 2, 1.0, 185
         )
         self.assertFalse(result["qualified"])
         self.assertEqual(result["domain_fault"], "multi_domain_https_failed")
         self.assertEqual(result["received"], 0)
-        self.assertEqual(result["hosts_tried"], ["cf.example.net"])
+        self.assertEqual(result["hosts_tried"], ["a.example.net", "b.example.net", "c.example.net"])
 
     @patch("app.scanner._test_ip")
     def test_scan_batch_reports_domain_fault_without_ip_penalty(self, test_ip):
