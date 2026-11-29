@@ -140,6 +140,7 @@ def _run_batch(engine,ips,batch_no,quality,day):
         results=scan_batch(
             ips,HTTPS_TEST_HOSTS[engine.family],HTTPS_TEST_PATHS[engine.family],HTTPS_ATTEMPTS,
             HTTPS_CONCURRENCY,HTTPS_TIMEOUT,latency_limit,
+            fault_store=engine.fault_store, family=engine.family,
         )
         # Record every attempted address, including failed HTTPS attempts. A
         # failed sample is stored with 100% loss so it cannot qualify.
@@ -147,6 +148,10 @@ def _run_batch(engine,ips,batch_no,quality,day):
             latency=item.get("latency")
             if latency is None:
                 latency=latency_limit+1.0
+            if item.get("domain_fault"):
+                log.error("%s test domain fault; IP quality not penalized: host=%s category=%s error=%s",
+                         engine.family,item.get("host"),item.get("domain_fault"),item.get("error"))
+                continue
             quality.record(item["ip"],engine.family,day,latency,item["loss"])
         passed=[item for item in results if item.get("qualified")]
         rows=[]
