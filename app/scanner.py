@@ -1,4 +1,5 @@
 import ipaddress
+import random
 import socket
 import ssl
 import time
@@ -83,34 +84,95 @@ def _test_once(ip, host, path, timeout):
                     pass
 
 
-def _test_ip(ip, hosts, path, attempts, timeout, latency_limit):
-    # Stable SNI/Host assignment keeps daily measurements comparable.
-    host = hosts[int(ipaddress.IPv6Address(ip)) % len(hosts)]
+def _test_host_round(ip, host, path, attempts, timeout, latency_limit):
     samples = [_test_once(ip, host, path, timeout) for _ in range(attempts)]
-    domain_errors = [x for x in samples if x.get("domain_fault")]
-    good = [x for x in samples if x["ok"]]
-    loss = (attempts - len(good)) * 100.0 / attempts
-    domain_fault = domain_errors[0].get("domain_fault") if domain_errors else None
-    error = domain_errors[0].get("error") if domain_errors else None
-    if not good:
-        return {
-            "ip": ip, "sent": attempts, "received": 0, "loss": loss,
-            "latency": None, "tcp_ms": None, "tls_ms": None,
-            "ttfb_ms": None, "https_ms": None, "status": "",
-            "host": host, "domain_fault": domain_fault, "error": error,
-            "qualified": False,
-            "failure_stage": next((x.get("stage") for x in samples if not x["ok"]), None),
+    good = [item for item in samples if item["ok"]]
+    domain_errors = [item for item in samples if item.get("domain_fault")]
+    failure_stage = next((item.get("stage") for item in samples if not item["ok"]), None)
+    host_success = len(good) == attempts
+    if good:
+        average = lambda key: sum(item[key] for item in good) / len(good)
+        metrics = {
+            "received": len(good), "latency": average("tcp_ms"),
+            "tcp_ms": average("tcp_ms"), "tls_ms": average("tls_ms"),
+            "ttfb_ms": average("ttfb_ms"), "https_ms": average("https_ms"),
+            "status": 200,
         }
-    avg = lambda key: sum(x[key] for x in good) / len(good)
-    latency = avg("tcp_ms")
+    else:
+        metrics = {
+            "received": 0, "latency": None, "tcp_ms": None, "tls_ms": None,
+            "ttfb_ms": None, "https_ms": None, "status": "",
+        }
     return {
-        "ip": ip, "sent": attempts, "received": len(good), "loss": loss,
-        "latency": latency, "tcp_ms": avg("tcp_ms"),
-        "tls_ms": avg("tls_ms"), "ttfb_ms": avg("ttfb_ms"),
-        "https_ms": avg("https_ms"), "status": 200, "host": host,
+        "host": host, "host_success": host_success,
+        "qualified": host_success and metrics["latency"] <= latency_limit,
+        "sent": attempts,
+        "loss": (attempts - len(good)) * 100.0 / attempts,
+        "failure_stage": failure_stage,
+        "domain_fault": domain_errors[0].get("domain_fault") if domain_errors else None,
+        "error": domain_errors[0].get("error") if domain_errors else next(
+            (item.get("error") for item in samples if not item["ok"]), ""
+        ),
+        "host_checks": [{
+            "host": host, "domain_fault": item.get("domain_fault"),
+            "error": item.get("error", ""), "ok": item["ok"],
+        } for item in samples],
+        **metrics,
+    }
+
+
+def _test_ip(ip, hosts, path, attempts, timeout, latency_limit):
+    if not hosts:
+        raise RuntimeError("HTTPS test hosts are not configured")
+    primary_index = int(ipaddress.IPv6Address(ip)) % len(hosts)
+    primary = hosts[primary_index]
+    alternatives = [host for host in hosts if host != primary]
+    selected_hosts = [primary, *random.sample(alternatives, min(2, len(alternatives)))]
+    checked = []
+
+    for host in selected_hosts:
+        result = _test_host_round(ip, host, path, attempts, timeout, latency_limit)
+        checked.append(result)
+        # A complete HTTP 200 round confirms this route. High TCP latency is
+        # an IP quality result, not a reason to retry with another SNI.
+        if result["host_success"]:
+            result.update({
+                "ip": ip,
+                "hosts_tried": [item["host"] for item in checked],
+                "fallback_used": len(checked) > 1,
+                "host_checks": [check for item in checked for check in item["host_checks"]],
+                "sent": attempts, "received": attempts, "loss": 0.0,
+                "domain_fault": None, "error": "", "failure_stage": None,
+            })
+            return result
+
+    all_tcp = all(item["failure_stage"] == "tcp" for item in checked)
+    host_summary = "; ".join(
+        f"{item['host']}: {item.get('error') or item.get('failure_stage') or 'failed'}"
+        for item in checked
+    )
+    sent = attempts * len(checked)
+    received = sum(item["received"] for item in checked)
+    if all_tcp:
+        domain_fault, error, failure_stage = None, host_summary, "tcp"
+    else:
+        domain_fault = "multi_domain_https_failed"
+        error = f"3-domain HTTPS fallback exhausted; pending secondary verification. {host_summary}"
+        failure_stage = next(
+            (item["failure_stage"] for item in checked if item["failure_stage"] != "tcp"),
+            "tls",
+        )
+    return {
+        "ip": ip, "host": primary,
+        "hosts_tried": [item["host"] for item in checked],
+        "host_checks": [check for item in checked for check in item["host_checks"]],
+        "sent": sent, "received": received,
+        "loss": (sent - received) * 100.0 / sent,
+        "latency": None, "tcp_ms": None, "tls_ms": None,
+        "ttfb_ms": None, "https_ms": None, "status": "",
         "domain_fault": domain_fault, "error": error,
-        "qualified": not domain_fault and len(good) == attempts and latency <= latency_limit,
-        "failure_stage": next((x.get("stage") for x in samples if not x["ok"]), None),
+        "failure_stage": failure_stage, "qualified": False,
+        "host_success": False, "fallback_used": len(checked) > 1,
     }
 
 
@@ -137,21 +199,27 @@ def scan_batch(ips, hosts, path, attempts, concurrency, timeout, latency_limit,
         for future in futures:
             results.append(future.result())
 
-    # A TLS/SNI or HTTP Host failure belongs to the test domain, not the IP.
     if fault_store is not None and family:
         by_host = {}
+        pending_ips, resolved_ips, tcp_failures = [], [], []
         for item in results:
-            host = item["host"]
-            if item.get("domain_fault"):
-                entry = by_host.setdefault(host, {"faults": [], "healthy": False})
-                entry["faults"].append((item["domain_fault"], item.get("error", "")))
-            elif item.get("received", 0) == attempts:
-                by_host.setdefault(host, {"faults": [], "healthy": False})["healthy"] = True
+            for check in item.get("host_checks", []):
+                host = check["host"]
+                if check.get("domain_fault"):
+                    entry = by_host.setdefault(host, {"faults": [], "healthy": False})
+                    entry["faults"].append((check["domain_fault"], check.get("error", "")))
+                elif check.get("ok"):
+                    by_host.setdefault(host, {"faults": [], "healthy": False})["healthy"] = True
+            if item.get("domain_fault") == "multi_domain_https_failed":
+                pending_ips.append(item["ip"])
+            elif item.get("host_success"):
+                resolved_ips.append(item["ip"])
+            elif item.get("failure_stage") == "tcp":
+                tcp_failures.append(item)
+
         for host, state in by_host.items():
             if state["faults"]:
-                categories = [item[0] for item in state["faults"]]
-                category = categories[0]
-                message = state["faults"][0][1]
+                category, message = state["faults"][0]
                 if len(state["faults"]) >= 3:
                     category = "test_domain_unavailable"
                     message = f"{len(state['faults'])} IPv6 targets failed this domain; first error: {message}"
@@ -159,10 +227,23 @@ def scan_batch(ips, hosts, path, attempts, concurrency, timeout, latency_limit,
             elif state["healthy"]:
                 fault_store.report(family, host, None, "")
 
-        tcp_failures = [
-            item for item in results
-            if item.get("failure_stage") == "tcp" and not item.get("domain_fault")
-        ]
+        for item in results:
+            if item.get("domain_fault") == "multi_domain_https_failed":
+                fault_store.record_candidate_failure(family, item["ip"], item["error"])
+            elif item.get("host_success"):
+                fault_store.resolve_candidate(family, item["ip"])
+
+        if pending_ips:
+            pending_count = len(fault_store.pending_candidates(family, limit=10000))
+            examples = ", ".join(pending_ips[:5])
+            fault_store.report(
+                family, "three-domain HTTPS fallback", "multi_domain_https_failed",
+                f"{len(pending_ips)} candidates exhausted three HTTPS domains in this batch; "
+                f"{pending_count} awaiting secondary verification. Examples: {examples}",
+            )
+        elif not fault_store.pending_candidates(family, limit=1):
+            fault_store.report(family, "three-domain HTTPS fallback", None, "")
+
         if tcp_failures:
             examples = ", ".join(item["ip"] for item in tcp_failures[:3])
             fault_store.report(
