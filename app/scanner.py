@@ -12,7 +12,7 @@ CSV_HEADER = [
 ]
 
 
-def _test_once(ip, host, path, timeout):
+def _test_once(ip, host, path, timeout, send_sni=True):
     started = time.monotonic()
     tcp_ms = tls_ms = ttfb_ms = None
     status = None
@@ -27,8 +27,12 @@ def _test_once(ip, host, path, timeout):
 
         stage = "tls"
         context = ssl.create_default_context()
-        tls = context.wrap_socket(raw, server_hostname=host)
+        if not send_sni:
+            context.check_hostname = False
+        tls = context.wrap_socket(raw, server_hostname=host if send_sni else None)
         raw = None
+        if not send_sni:
+            ssl.match_hostname(tls.getpeercert(), host)
         tls_done = time.monotonic()
         tls_ms = (tls_done - tcp_done) * 1000
         tls.settimeout(timeout)
@@ -66,7 +70,7 @@ def _test_once(ip, host, path, timeout):
         # Once TCP/443 is established, failures belong to the TLS/SNI or
         # HTTP/Host layer. Keep them out of IP TCP-quality penalties; the
         # scanner will try the other configured domains before queuing review.
-        category = "tls_sni" if stage == "tls" else "http_host" if stage == "http" else None
+        category = ("tls_sni" if send_sni else "tls_no_sni") if stage == "tls" else "http_host" if stage == "http" else None
         return {
             "ok": False, "tcp_ms": tcp_ms, "tls_ms": tls_ms,
             "ttfb_ms": ttfb_ms, "status": status, "error": str(exc),
@@ -81,8 +85,8 @@ def _test_once(ip, host, path, timeout):
                     pass
 
 
-def _test_host_round(ip, host, path, attempts, timeout, latency_limit):
-    samples = [_test_once(ip, host, path, timeout) for _ in range(attempts)]
+def _test_host_round(ip, host, path, attempts, timeout, latency_limit, send_sni=True):
+    samples = [_test_once(ip, host, path, timeout, send_sni=send_sni) for _ in range(attempts)]
     good = [item for item in samples if item["ok"]]
     domain_errors = [item for item in samples if item.get("domain_fault")]
     failure_stage = next((item.get("stage") for item in samples if not item["ok"]), None)
@@ -101,7 +105,7 @@ def _test_host_round(ip, host, path, attempts, timeout, latency_limit):
             "ttfb_ms": None, "https_ms": None, "status": "",
         }
     return {
-        "host": host, "host_success": host_success,
+        "host": host, "host_success": host_success, "send_sni": send_sni,
         "qualified": host_success and metrics["latency"] <= latency_limit,
         "sent": attempts,
         "loss": (attempts - len(good)) * 100.0 / attempts,
@@ -175,6 +179,56 @@ def _test_ip(ip, hosts, path, attempts, timeout, latency_limit):
     }
 
 
+def _test_ipv6_g1(ip, host, path, timeout, latency_limit):
+    # G pool policy: three SNI attempts, then three no-SNI attempts.
+    sni = _test_host_round(ip, host, path, 3, timeout, latency_limit, send_sni=True)
+    checked = [sni]
+    if sni["host_success"]:
+        result = dict(sni)
+        result.update({
+            "ip": ip, "hosts_tried": [host], "fallback_used": False,
+            "host_checks": sni["host_checks"], "sent": 3, "received": 3,
+            "loss": 0.0, "domain_fault": None, "error": "",
+            "failure_stage": None, "verification_mode": "sni",
+        })
+        return result
+
+    no_sni = _test_host_round(ip, host, path, 3, timeout, latency_limit, send_sni=False)
+    checked.append(no_sni)
+    all_checks = [check for item in checked for check in item["host_checks"]]
+    if no_sni["host_success"]:
+        result = dict(no_sni)
+        result.update({
+            "ip": ip, "hosts_tried": [host], "fallback_used": True,
+            "host_checks": all_checks, "sent": 3, "received": 3,
+            "loss": 0.0, "domain_fault": None, "error": "",
+            "failure_stage": None, "verification_mode": "no_sni",
+        })
+        return result
+
+    reached_tcp = any(item.get("tcp_ms") is not None for item in checked)
+    tcp_only = all(item.get("failure_stage") == "tcp" for item in checked)
+    domain_fault = "multi_mode_https_failed" if reached_tcp and not tcp_only else None
+    failure_stage = "domain" if domain_fault else "tcp"
+    errors = "; ".join(
+        f"{'SNI' if item['send_sni'] else 'no-SNI'}: {item.get('error') or item.get('failure_stage') or 'failed'}"
+        for item in checked
+    )
+    sent = 6
+    received = sum(item["received"] for item in checked)
+    return {
+        "ip": ip, "host": host, "hosts_tried": [host],
+        "host_checks": all_checks, "sent": sent, "received": received,
+        "loss": (sent - received) * 100.0 / sent,
+        "latency": None, "tcp_ms": None, "tls_ms": None,
+        "ttfb_ms": None, "https_ms": None, "status": "",
+        "domain_fault": domain_fault, "error": errors,
+        "failure_stage": failure_stage, "qualified": False,
+        "host_success": False, "fallback_used": True,
+        "verification_mode": "failed",
+    }
+
+
 def test_ip(ip, hosts, path, attempts, timeout, latency_limit):
     if not hosts:
         raise RuntimeError("HTTPS test hosts are not configured")
@@ -191,10 +245,18 @@ def scan_batch(ips, hosts, path, attempts, concurrency, timeout, latency_limit,
         raise ValueError("invalid HTTPS scan parameters")
     results = []
     with ThreadPoolExecutor(max_workers=concurrency) as executor:
-        futures = [
-            executor.submit(_test_ip, ip, hosts, path, attempts, timeout, latency_limit)
-            for ip in ips
-        ]
+        if family == "ipv6":
+            if len(hosts) != 1:
+                raise RuntimeError("ipv6 G1 scan requires exactly one configured host")
+            futures = [
+                executor.submit(_test_ipv6_g1, ip, hosts[0], path, timeout, latency_limit)
+                for ip in ips
+            ]
+        else:
+            futures = [
+                executor.submit(_test_ip, ip, hosts, path, attempts, timeout, latency_limit)
+                for ip in ips
+            ]
         for future in futures:
             results.append(future.result())
 
@@ -209,7 +271,7 @@ def scan_batch(ips, hosts, path, attempts, concurrency, timeout, latency_limit,
                     entry["faults"].append((check["domain_fault"], check.get("error", "")))
                 elif check.get("ok"):
                     by_host.setdefault(host, {"faults": [], "healthy": False})["healthy"] = True
-            if item.get("domain_fault") == "multi_domain_https_failed":
+            if item.get("domain_fault") in ("multi_domain_https_failed", "multi_mode_https_failed"):
                 pending_ips.append(item["ip"])
             elif item.get("host_success"):
                 resolved_ips.append(item["ip"])
@@ -244,8 +306,8 @@ def scan_batch(ips, hosts, path, attempts, concurrency, timeout, latency_limit,
             pending_count = len(fault_store.pending_candidates(family, limit=10000))
             examples = ", ".join(pending_ips[:5])
             fault_store.report(
-                family, "three-domain HTTPS fallback", "multi_domain_https_failed",
-                f"{len(pending_ips)} candidates exhausted three HTTPS domains in this batch; "
+                family, "HTTPS fallback verification", "https_fallback_failed",
+                f"{len(pending_ips)} candidates exhausted HTTPS fallback verification in this batch; "
                 f"{pending_count} awaiting secondary verification. Examples: {examples}",
             )
         elif not fault_store.pending_candidates(family, limit=1):
