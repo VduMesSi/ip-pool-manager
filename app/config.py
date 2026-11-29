@@ -5,7 +5,10 @@ DATA_DIR = Path(os.getenv("DATA_DIR", "/data"))
 BIN_DIR = Path(os.getenv("BIN_DIR", "/opt/ip-pool/bin"))
 API_TOKEN = os.getenv("API_TOKEN", "")
 SCAN_WORKERS = int(os.getenv("SCAN_WORKERS", "4"))
-HTTPS_TEST_HOSTS = {\n    "ipv60": tuple(x.strip().lower() for x in os.getenv("HTTPS_TEST_HOSTS_IPV60", os.getenv("HTTPS_TEST_HOSTS", "")).split(",") if x.strip()),\n    "ipv6": tuple(x.strip().lower() for x in os.getenv("HTTPS_TEST_HOSTS_IPV6", os.getenv("HTTPS_TEST_HOSTS", "")).split(",") if x.strip()),\n}
+HTTPS_TEST_HOSTS = {
+    "ipv60": tuple(x.strip().lower() for x in os.getenv("HTTPS_TEST_HOSTS_IPV60", os.getenv("HTTPS_TEST_HOSTS", "")).split(",") if x.strip()),
+    "ipv6": tuple(x.strip().lower() for x in os.getenv("HTTPS_TEST_HOSTS_IPV6", os.getenv("HTTPS_TEST_HOSTS", "")).split(",") if x.strip()),
+}
 HTTPS_TEST_PATH = os.getenv("HTTPS_TEST_PATH", "/cdn-cgi/trace")
 HTTPS_TIMEOUT = float(os.getenv("HTTPS_TIMEOUT", "5"))
 HTTPS_ATTEMPTS = int(os.getenv("HTTPS_ATTEMPTS", "4"))
