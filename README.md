@@ -59,6 +59,7 @@ IPv4 不参与扫描和池管理。所有新测试目标均从用户配置的自
   quality/
     ipv60.sqlite3
     ipv6.sqlite3
+    domain_faults.sqlite3
 ```
 
 首次启动会创建空 CIDR 来源文件。请分别把适用于两个池的 IPv6 CIDR 写入 `/data/ipv60/ipv60.txt` 和 `/data/ipv6/ipv6.txt`。
@@ -72,7 +73,7 @@ CF 域名直接读取共享挂载的 XMan `config/settings.yaml`，不再要求�
 - 每个 IP 依据 IPv6 数值稳定选择一个域名，避免每天更换 SNI/Host 造成质量数据不可比。
 - Compose 将 `./config/settings.yaml` 只读挂载到容器 `/config/settings.yaml`。
 
-测试域名必须与实际服务证书及 HTTP Host 配置匹配，并在相应测试路径返回 HTTP 200。域名 TLS/SNI 或 HTTP Host 故障会单独记录，不会把域名故障计入 IP 的七日质量考核；同一域名的重复故障会聚合，恢复后会生成恢复事件。域名故障记录保存在 `/data/quality/domain_faults.sqlite3`，XMan 管理页面的「近期运行故障」会读取并显示。
+测试域名必须与实际服务证书及 HTTP Host 配置匹配，并在相应测试路径返回 HTTP 200。故障分类包括 DNS/配置、TLS/SNI、HTTP Host/非 200、测试域名不可用和 IPv6 TCP/443 连接故障。域名侧故障不会计入 IP 的七日质量考核；TCP 连接失败仍按 IP 样本记录。相同目标的重复故障会聚合，恢复后会生成恢复事件。故障记录保存在 `/data/quality/domain_faults.sqlite3`，XMan 管理页面的「近期运行故障」会读取并显示。
 
 ## API
 
