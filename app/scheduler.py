@@ -61,8 +61,9 @@ def _source_candidates(engine, quality, count):
     # Existing pool/permanent/burned addresses are excluded; no historical-IP
     # quota is mixed into the random source sample.
     excluded={ip for ip,_ in quality.active(engine.family)}
-    excluded.update(item["ip"] for item in engine.get_candidates())
-    excluded.update(engine.state.get("burned",{}).keys())
+    excluded.update(engine.state.get("ips",{}).keys())
+    now=time.time()
+    excluded.update(ip for ip,until in engine.state.get("burned",{}).items() if float(until)>now)
     return _random_source_ips(networks,count,excluded)
 
 def _internet_ok():
