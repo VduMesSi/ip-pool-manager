@@ -58,8 +58,9 @@ class ScannerDomainClassificationTests(unittest.TestCase):
             fault_store=sink, family="ipv60",
         )
         self.assertEqual(result[0]["domain_fault"], "http_host")
-        self.assertEqual(len(sink.events), 1)
         self.assertEqual(sink.events[0][2], "http_host")
+        self.assertEqual(sink.events[1][1], "IPv6 TCP/443")
+        self.assertIsNone(sink.events[1][2])
 
     @patch("app.scanner._test_ip")
     def test_repeated_failures_mark_test_domain_unavailable(self, test_ip):
