@@ -13,11 +13,6 @@ SETTINGS_FILE = Path(os.getenv(
 ))
 SETTINGS_ERROR = None
 
-G_TEST_HOSTS = (
-    "ix.ausie.de5.net",
-    "idy.tasentry.de5.net",
-    "dx.fruyo.dpdns.org",
-)
 
 
 def _valid_hosts(values):
@@ -33,38 +28,47 @@ def _valid_hosts(values):
     return tuple(output)
 
 
-def _load_cf_hosts():
+def _load_settings_domains():
     global SETTINGS_ERROR
     if not SETTINGS_FILE.is_file():
         SETTINGS_ERROR = f"settings file not found: {SETTINGS_FILE}"
-        return ()
+        return {"ipv60": (), "ipv6": ()}
     try:
         settings = yaml.safe_load(SETTINGS_FILE.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as exc:
         SETTINGS_ERROR = f"cannot read settings.yaml: {exc}"
-        return ()
+        return {"ipv60": (), "ipv6": ()}
     if not isinstance(settings, dict):
         SETTINGS_ERROR = "settings.yaml root must be a YAML mapping"
-        return ()
-    hosts = []
-    for key in ("cf1", "cf2"):
-        section = settings.get(key, {})
-        if not isinstance(section, dict):
-            continue
-        domains = section.get("domains", [])
-        if isinstance(domains, list):
-            hosts.extend(domains)
-    valid = _valid_hosts(hosts)
-    if len(valid) < 3:
-        SETTINGS_ERROR = f"cf1.domains + cf2.domains require at least 3 valid hosts; found {len(valid)}"
-    else:
-        SETTINGS_ERROR = None
-    return valid
+        return {"ipv60": (), "ipv6": ()}
+
+    def collect(keys):
+        hosts = []
+        for key in keys:
+            section = settings.get(key, {})
+            if isinstance(section, dict):
+                domains = section.get("domains", [])
+                if isinstance(domains, list):
+                    hosts.extend(domains)
+        return _valid_hosts(hosts)
+
+    cf_hosts = collect(("cf1", "cf2"))
+    g_hosts = collect(("g1", "g2"))
+    errors = []
+    if len(cf_hosts) < 3:
+        errors.append(
+            f"cf1.domains + cf2.domains require at least 3 valid hosts; found {len(cf_hosts)}"
+        )
+    if len(g_hosts) < 3:
+        errors.append(
+            f"g1.domains + g2.domains require at least 3 valid hosts; found {len(g_hosts)}"
+        )
+    SETTINGS_ERROR = "; ".join(errors) if errors else None
+    return {"ipv60": cf_hosts, "ipv6": g_hosts}
 
 
 HTTPS_TEST_HOSTS = {
-    "ipv60": _load_cf_hosts(),
-    "ipv6": _valid_hosts(G_TEST_HOSTS),
+    **_load_settings_domains(),
 }
 HTTPS_TEST_PATHS = {
     "ipv60": os.getenv("HTTPS_TEST_PATH_IPV60", "/cdn-cgi/trace"),
