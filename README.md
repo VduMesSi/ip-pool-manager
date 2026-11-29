@@ -70,10 +70,12 @@ CF 域名直接读取共享挂载的 XMan `config/settings.yaml`，不再要求�
 
 - `ipv60`：读取 `cf1.domains` 与 `cf2.domains`，合并去重。
 - `ipv6`：使用固定 G 系列域名：`ix.ausie.de5.net`、`idy.tasentry.de5.net`、`dx.fruyo.dpdns.org`。
-- 每个 IP 依据 IPv6 数值稳定选择一个域名，避免每天更换 SNI/Host 造成质量数据不可比。
+- 每个 IP 首先按 IPv6 数值稳定选择一个主域名；主域名一轮（默认 4 次）HTTPS 测试失败后，再随机尝试另外两个不同域名。
+- 任一域名完成整轮 HTTP 200 测试，即以该域名结果判定 IP；若三域名全部失败，写入待二次验证队列，不立即惩罚 IP。
+- 后续手动扫描和定时扫描优先抽取最多 300 个待复核地址，再补充随机 CIDR 地址；复核成功记录恢复，复核仍失败则更新原事件。
 - Compose 将 `./config/settings.yaml` 只读挂载到容器 `/config/settings.yaml`。
 
-测试域名必须与实际服务证书及 HTTP Host 配置匹配，并在相应测试路径返回 HTTP 200。故障分类包括 DNS/配置、TLS/SNI、HTTP Host/非 200、测试域名不可用和 IPv6 TCP/443 连接故障。域名侧故障不会计入 IP 的七日质量考核；TCP 连接失败仍按 IP 样本记录。相同目标的重复故障会聚合，恢复后会生成恢复事件。故障记录保存在 `/data/quality/domain_faults.sqlite3`，XMan 管理页面的「近期运行故障」会读取并显示。
+CF 池必须至少配置 3 个有效域名。测试域名必须与实际服务证书及 HTTP Host 配置匹配，并在相应测试路径返回 HTTP 200。三域名全部失败的候选会进入独立复核表；域名侧失败不计入 IP 的七日质量考核，TCP 连接故障则按 IP 样本记录。相同故障会聚合，复核恢复后生成恢复事件。故障记录保存在 `/data/quality/domain_faults.sqlite3`，XMan 管理页面的「近期运行故障」会读取并显示。
 
 ## API
 
