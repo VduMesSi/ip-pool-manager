@@ -59,18 +59,13 @@ def _random_source_ips(networks, count, excluded):
 
 def _source_candidates(engine, quality, count):
     networks=_read_source(engine.source,engine.version)
-    excluded=set(); result=[]
-    weighted=quality.active(engine.family)+[
-        (x["ip"],x.get("latency_ms") or 999.0) for x in engine.get_candidates()
-    ]
-    random.shuffle(weighted)
-    # Reserve up to 20% for known-good addresses; remaining slots explore the source ranges.
-    for ip,_ in weighted:
-        if ip not in excluded:
-            excluded.add(ip); result.append(ip)
-            if len(result)>=min(count//5,count): break
-    result.extend(_random_source_ips(networks,count-len(result),excluded))
-    return result[:count]
+    # Every scheduled test target is freshly sampled from the user's own CIDRs.
+    # Existing pool/permanent/burned addresses are excluded; no historical-IP
+    # quota is mixed into the random source sample.
+    excluded={ip for ip,_ in quality.active(engine.family)}
+    excluded.update(item["ip"] for item in engine.get_candidates())
+    excluded.update(engine.state.get("burned",{}).keys())
+    return _random_source_ips(networks,count,excluded)
 
 def _internet_ok():
     """Pass on >=2/3 TCP/443 targets in round 1; otherwise retry up to two more rounds."""
