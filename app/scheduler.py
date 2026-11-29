@@ -64,7 +64,14 @@ def _source_candidates(engine, quality, count):
     excluded.update(engine.state.get("ips",{}).keys())
     now=time.time()
     excluded.update(ip for ip,until in engine.state.get("burned",{}).items() if float(until)>now)
-    return _random_source_ips(networks,count,excluded)
+    pending = [
+        item["ip"] for item in engine.fault_store.pending_candidates(engine.family, limit=300)
+        if ipaddress.ip_address(item["ip"]).version == 6
+    ] if engine.fault_store is not None else []
+    pending = [ip for ip in pending if ip not in excluded]
+    excluded.update(pending)
+    fresh = _random_source_ips(networks, max(0, count-len(pending)), excluded)
+    return pending + fresh
 
 def _internet_ok():
     """Pass on >=2/3 TCP/443 targets in round 1; otherwise retry up to two more rounds."""
@@ -133,8 +140,8 @@ def _run_batch(engine,ips,batch_no,quality,day):
     if not engine.scan_lock.acquire(blocking=False):
         raise RuntimeError(f"{engine.family} scan already running; batch skipped")
     try:
-        if not HTTPS_TEST_HOSTS[engine.family]:
-            raise RuntimeError("HTTPS_TEST_HOSTS is not configured")
+        if len(HTTPS_TEST_HOSTS[engine.family]) < 3:
+            raise RuntimeError("three HTTPS test domains are required for primary plus two fallbacks")
         started=time.monotonic()
         latency_limit=MAX_LATENCY[engine.family]
         results=scan_batch(
