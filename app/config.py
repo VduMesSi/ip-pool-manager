@@ -3,10 +3,13 @@ from pathlib import Path
 
 DATA_DIR = Path(os.getenv("DATA_DIR", "/data"))
 BIN_DIR = Path(os.getenv("BIN_DIR", "/opt/ip-pool/bin"))
-CFST_BIN = Path(os.getenv("CFST_BIN", str(BIN_DIR / "CloudflareST")))
 API_TOKEN = os.getenv("API_TOKEN", "")
-SCAN_TIMEOUT = int(os.getenv("SCAN_TIMEOUT", "1800"))
 SCAN_WORKERS = int(os.getenv("SCAN_WORKERS", "4"))
+HTTPS_TEST_HOSTS = tuple(x.strip().lower() for x in os.getenv("HTTPS_TEST_HOSTS", "").split(",") if x.strip())
+HTTPS_TEST_PATH = os.getenv("HTTPS_TEST_PATH", "/cdn-cgi/trace")
+HTTPS_TIMEOUT = float(os.getenv("HTTPS_TIMEOUT", "5"))
+HTTPS_ATTEMPTS = int(os.getenv("HTTPS_ATTEMPTS", "4"))
+HTTPS_CONCURRENCY = int(os.getenv("HTTPS_CONCURRENCY", "20"))
 
 POOL_MAX = int(os.getenv("POOL_MAX", "30"))
 POOL_MIN = int(os.getenv("POOL_MIN", "12"))
