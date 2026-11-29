@@ -11,6 +11,8 @@ SETTINGS_FILE = Path(os.getenv(
     "XMAN_SETTINGS_FILE",
     os.getenv("XMAN_SETTINGS", "/config/settings.yaml"),
 ))
+SETTINGS_ERROR = None
+
 G_TEST_HOSTS = (
     "ix.ausie.de5.net",
     "idy.tasentry.de5.net",
@@ -32,14 +34,18 @@ def _valid_hosts(values):
 
 
 def _load_cf_hosts():
+    global SETTINGS_ERROR
     if not SETTINGS_FILE.is_file():
+        SETTINGS_ERROR = f"settings file not found: {SETTINGS_FILE}"
         return ()
     try:
         settings = yaml.safe_load(SETTINGS_FILE.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as exc:
-        raise RuntimeError(f"cannot read XMan settings.yaml: {exc}") from exc
+        SETTINGS_ERROR = f"cannot read settings.yaml: {exc}"
+        return ()
     if not isinstance(settings, dict):
-        raise RuntimeError("XMan settings.yaml root must be a YAML mapping")
+        SETTINGS_ERROR = "settings.yaml root must be a YAML mapping"
+        return ()
     hosts = []
     for key in ("cf1", "cf2"):
         section = settings.get(key, {})
@@ -48,7 +54,12 @@ def _load_cf_hosts():
         domains = section.get("domains", [])
         if isinstance(domains, list):
             hosts.extend(domains)
-    return _valid_hosts(hosts)
+    valid = _valid_hosts(hosts)
+    if len(valid) < 3:
+        SETTINGS_ERROR = f"cf1.domains + cf2.domains require at least 3 valid hosts; found {len(valid)}"
+    else:
+        SETTINGS_ERROR = None
+    return valid
 
 
 HTTPS_TEST_HOSTS = {
