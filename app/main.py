@@ -11,6 +11,11 @@ from .scheduler import start_scheduler, stop_scheduler, run_full_cycle
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 domain_faults = DomainFaultStore(DATA_DIR / "quality" / "domain_faults.sqlite3")
+if not HTTPS_TEST_HOSTS["ipv60"]:
+    domain_faults.report(
+        "ipv60", "XMan settings.yaml", "dns_config",
+        "cf1.domains 与 cf2.domains 均未读取到有效测试域名",
+    )
 engines = {family: PoolEngine(family, DATA_DIR, domain_faults) for family in ("ipv60", "ipv6")}
 
 
