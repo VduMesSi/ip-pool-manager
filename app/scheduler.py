@@ -4,13 +4,12 @@ import ipaddress
 import logging
 import random
 import socket
-import subprocess
 import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from .config import DATA_DIR, CFST_BIN, SCAN_TIMEOUT
-from .quality import QualityStore
+from .config import (DATA_DIR, HTTPS_TEST_HOSTS, HTTPS_TEST_PATH, HTTPS_TIMEOUT,\n                     HTTPS_ATTEMPTS, HTTPS_CONCURRENCY)
+from .quality import QualityStore\nfrom .scanner import scan_batch, CSV_HEADER
 
 log=logging.getLogger("ip-pool.scheduler")
 TZ=ZoneInfo("Asia/Taipei")
@@ -132,62 +131,48 @@ def _run_batch(engine,ips,batch_no,quality,day):
     if not engine.scan_lock.acquire(blocking=False):
         raise RuntimeError(f"{engine.family} scan already running; batch skipped")
     try:
-        base=engine.base
-        input_path=base/f".scheduled_{batch_no}.txt"
-        output_path=base/f".scheduled_{batch_no}.csv"
-        input_path.write_text("\n".join(ips)+"\n",encoding="utf-8")
-        output_path.unlink(missing_ok=True)
-        cmd=[str(CFST_BIN),"-f",str(input_path),"-o",str(output_path),
-             "-n",str(CONCURRENCY),"-t",str(PING_COUNT),"-tl",str(MAX_LATENCY[engine.family]),
-             "-tlr","0","-dd","-p","0"]
+        if not HTTPS_TEST_HOSTS:
+            raise RuntimeError("HTTPS_TEST_HOSTS is not configured")
         started=time.monotonic()
-        proc=subprocess.run(cmd,cwd=str(base),capture_output=True,timeout=SCAN_TIMEOUT,check=False)
-        if proc.returncode!=0:
-            stdout=proc.stdout.decode("utf-8","replace")[-2000:]
-            stderr=proc.stderr.decode("utf-8","replace")[-2000:]
-            log.error(
-                "CFST failed: family=%s batch=%d rc=%d cwd=%s input=%s output=%s stdout=%r stderr=%r",
-                engine.family,batch_no,proc.returncode,base,input_path,output_path,stdout,stderr,
-            )
-            raise RuntimeError(f"CFST failed rc={proc.returncode}")
-        if not output_path.is_file():
-            stdout=proc.stdout.decode("utf-8","replace")[-4000:]
-            stderr=proc.stderr.decode("utf-8","replace")[-4000:]
-            if proc.returncode == 0:
-                log.info(
-                    "%s batch %d: CFST completed with zero qualifying IPs; "
-                    "no CSV was created; previous result data retained; "
-                    "targets=%d duration=%.1fs stdout=%r stderr_tail=%r",
-                    engine.family,batch_no,len(ips),time.monotonic()-started,
-                    stdout,stderr[-1200:],
-                )
-                return 0
-            log.error(
-                "CFST output missing after nonzero exit: family=%s batch=%d rc=%d "
-                "cwd=%s input=%s output=%s stdout=%r stderr=%r",
-                engine.family,batch_no,proc.returncode,base,input_path,
-                output_path,stdout,stderr,
-            )
-            raise RuntimeError(
-                f"CFST output missing after nonzero exit (rc={proc.returncode})"
-            )
-        header,results=_parse_csv(output_path,engine.family)
-        for ip,(lat,loss,_) in results.items():
-            quality.record(ip,engine.family,day,lat,loss)
+        latency_limit=MAX_LATENCY[engine.family]
+        results=scan_batch(
+            ips,HTTPS_TEST_HOSTS,HTTPS_TEST_PATH,HTTPS_ATTEMPTS,
+            HTTPS_CONCURRENCY,HTTPS_TIMEOUT,latency_limit,
+        )
+        # Record every attempted address, including failed HTTPS attempts. A
+        # failed sample is stored with 100% loss so it cannot qualify.
+        for item in results:
+            latency=item.get("latency")
+            if latency is None:
+                latency=latency_limit+1.0
+            quality.record(item["ip"],engine.family,day,latency,item["loss"])
+        passed=[item for item in results if item.get("qualified")]
+        rows=[]
+        for item in sorted(passed,key=lambda x:x["latency"]):
+            rows.append([
+                item["ip"],item["sent"],item["received"],f'{item["loss"]:.2f}%',
+                f'{item["latency"]:.2f}',"","",f'{item["tcp_ms"]:.2f}',
+                f'{item["tls_ms"]:.2f}',f'{item["ttfb_ms"]:.2f}',
+                item["status"],item["host"],
+            ])
         existing={}
         if engine.result.is_file():
             try:
                 _,existing=_parse_csv(engine.result,engine.family)
             except (OSError,RuntimeError):
                 log.exception("could not read previous %s result CSV; retaining current batch only",engine.family)
-        for ip,item in results.items():
+        for row in rows:
+            ip=row[0]
+            item=(float(row[4]),float(row[3].rstrip("%")),row)
             if ip not in existing or item[0]<existing[ip][0]:
                 existing[ip]=item
-        rows=(row for _,(_,_,row) in sorted(existing.items(),key=lambda x:x[1][0]))
-        _write_csv_atomic(engine.result,header,rows)
-        log.info("%s batch %d: targets=%d results=%d duration=%.1fs",
-                 engine.family,batch_no,len(ips),len(results),time.monotonic()-started)
-        return len(results)
+        merged=(row for _,(_,_,row) in sorted(existing.items(),key=lambda x:x[1][0]))
+        _write_csv_atomic(engine.result,CSV_HEADER,merged)
+        log.info(
+            "%s native HTTPS batch %d: targets=%d passed=%d duration=%.1fs",
+            engine.family,batch_no,len(ips),len(passed),time.monotonic()-started,
+        )
+        return len(passed)
     finally:
         engine.scan_lock.release()
 
