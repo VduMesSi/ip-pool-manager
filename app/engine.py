@@ -173,7 +173,7 @@ class PoolEngine:
             return {"ok": True, "targets": len(sampled), "candidates": len(qualified),
                     "failed": len(results) - len(qualified)}
         except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
-            log.exception("%s native HTTPS scan failed", self.family)
+            log.exception("%s TCP/443 scan failed", self.family)
             return {"ok": False, "reason": "tcp_scan_failed", "detail": str(exc)}
         finally:
             self.scan_lock.release()
