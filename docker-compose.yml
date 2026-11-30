@@ -8,12 +8,9 @@ services:
       TZ: Asia/Taipei
       DATA_DIR: /data
       API_TOKEN: ${IP_POOL_API_TOKEN:?Set IP_POOL_API_TOKEN in .env}
-      XMAN_SETTINGS_FILE: /config/settings.yaml
-      HTTPS_TEST_PATH_IPV60: ${HTTPS_TEST_PATH_IPV60:-/cdn-cgi/trace}
-      HTTPS_TEST_PATH_IPV6: ${HTTPS_TEST_PATH_IPV6:-/}
-      HTTPS_ATTEMPTS: "4"
-      HTTPS_CONCURRENCY: "20"
-      HTTPS_TIMEOUT: "3"
+      TCP_ATTEMPTS: "4"
+      TCP_CONCURRENCY: "20"
+      TCP_TIMEOUT: "3"
       POOL_MAX: "30"
       POOL_MIN: "12"
       ADD_PER_REFRESH: "5"
@@ -25,6 +22,5 @@ services:
       SCHEDULER_ENABLED: "true"
     volumes:
       - ./data:/data
-      - /share/CACHEDEV1_DATA/Container/xray-manager/config/settings.yaml:/config/settings.yaml:ro
     security_opt:
       - no-new-privileges:true
