@@ -1,31 +1,29 @@
 # NAS IPv6 IP Pool Manager
 
-NAS 端 IPv6 地址池管理服务。维护两个完全隔离的池：
+NAS 端 IPv6 地址池管理服务，维护两个完全隔离的池：
 
-- `ipv60`：CF1/CF2 节点使用
-- `ipv6`：G 系列及其他节点使用
+- `ipv60`：CF1/CF2 节点使用。
+- `ipv6`：G 系列及其他节点使用。
 
 IPv4 不参与扫描和池管理。所有新测试目标均从用户配置的自有 IPv6 CIDR 中随机抽样；不会从 Cloudflare 官方网段生成地址，也不会把历史优质 IP 按比例混入扫描目标。当前池、永久库和 burn 地址会从当轮随机抽样中排除。
 
-## 原生 IPv6 HTTPS 扫描
+## IPv6 TCP/443 探测
 
-扫描不再依赖 CloudflareST。Python 原生测试流程：
+两个池统一使用同一种简单探测方式：直接对待测 IPv6 地址建立 TCP/443 连接，不需要域名、DNS、SNI、TLS、证书校验、HTTP Host 或 HTTP 状态码。
 
-1. 两个池都直接连接待测 IPv6 地址的 TCP/443，不对待测地址做 DNS 解析。
-2. `ipv60` 使用 CF 域名进行完整 HTTPS 验证：TLS SNI、证书校验、HTTP Host 和 HTTP 200 均须通过。
-3. `ipv6`（G1）沿用简单的 CFST 式测试：对唯一配置的 G1 域名执行 3 次完整 HTTPS 测试，每次均使用 TLS SNI、证书校验和 HTTP Host，并要求 HTTP 200。
-4. 分别记录 TCP 建连、TLS 握手、HTTP 首字节和完整 HTTPS 耗时。
+- 每个 IP 默认连续进行 4 次 TCP/443 连接尝试。
+- 记录发送次数、成功次数、丢包率和成功连接的平均 TCP 建连时间。
+- 只有 4 次全部成功（丢包率 0%）且平均 TCP 延迟达到对应候选门槛，才写入本轮合格候选。
+- 不执行 TLS 握手、HTTP 请求或下载测速。
+- `ipv60` 与 `ipv6` 使用完全相同的探测流程，不读取 XMan `config/settings.yaml`，也不依赖 CF/G 域名配置。
 
-`ipv60` 每个地址默认连续测试 4 次，`ipv6`（G1）固定测试 3 次；对应次数必须全部完成 TLS 验证并收到 HTTP 200，才进入合格候选。扫描不执行下载测速。HTTPS 测试域名必须是相应节点实际可用的域名，且其证书与 SNI 匹配；两个池可以配置不同的域名列表和 URL 路径。
-
-## 扫描调度
+## 扫描调度与当前池
 
 - 每轮最多测试 3000 个地址，两个池各最多 1500 个；一个池来源不足时，另一个池可补足总量。
 - 每批最多 300 个地址，两个池交替执行。
 - 并发数 20，每个 IP 测试 4 次，Compose 默认超时 3 秒（可配置）。
-- HTTPS 候选延迟门槛：`ipv60` 平均 TCP 建连时间不高于 185ms；`ipv6` 不高于 120ms。只有完整 HTTPS 通过才进入当轮候选 CSV。
-- `ipv6` 的 G1 测试固定为 3 次；3 次均成功且平均 TCP 延迟不高于 120ms，才进入当轮 HTTPS 候选。
-- 丢包要求为 0%，HTTP 状态码要求为 200。
+- 候选平均 TCP 延迟门槛：`ipv60` 不高于 185ms；`ipv6` 不高于 120ms。
+- 丢包率必须为 0%，才可进入当轮候选 CSV。
 - 批次间隔 60 秒。
 - 每批开始前检查三个外网 IPv6 TCP/443 目标，至少两个可达才继续；最多检查三轮。
 - 每日自动执行 07:30、13:30、19:30（Asia/Taipei）。
@@ -39,10 +37,10 @@ IPv4 不参与扫描和池管理。所有新测试目标均从用户配置的自
 
 永久库按连续 7 个自然日考核，每日都必须有测试记录、零丢包且达到对应延迟门槛：
 
-- `ipv60`：每日平均 TCP 建连时间严格低于 165ms
-- `ipv6`：每日平均 TCP 建连时间严格低于 80ms
+- `ipv60`：每日平均 TCP 建连时间严格低于 165ms。
+- `ipv6`：每日平均 TCP 建连时间严格低于 80ms。
 
-只有完整通过 HTTPS 的地址才会写入当轮候选 CSV。自动扫描时，质量统计记录实际 HTTPS 尝试的失败与丢包。`ipv60` 在多域名回退全部失败时暂缓 IP 质量惩罚；`ipv6` 只有同一批次至少 3 个不同 IP 的 G1 HTTPS 三次尝试全部发生 TLS/HTTP 层失败、且没有任何成功尝试时，才判定为测试域名故障并跳过该批次质量记录。单 IP 部分失败仍计入每日丢包率。`ipv6` 不使用无 SNI 或 TCP-only 回退测试。手动扫描只生成候选结果，不累计七天永久库质量记录；自动扫描周期负责质量记录、永久库考核和刷新当前池。
+自动扫描时，每个目标 IP 的 TCP 成功次数、丢包率和平均 TCP 延迟都会写入每日质量记录；任一次失败都会使当日零丢包条件不成立。未通过考核的永久库记录保留为历史记录，不会直接删除。手动扫描只生成候选结果，不累计七天永久库质量记录；自动扫描周期负责质量记录、永久库考核和刷新当前池。
 
 ## 数据目录
 
@@ -59,22 +57,14 @@ IPv4 不参与扫描和池管理。所有新测试目标均从用户配置的自
   quality/
     ipv60.sqlite3
     ipv6.sqlite3
-    domain_faults.sqlite3
+    domain_faults.sqlite3  # 旧版故障记录；不参与 TCP 扫描
 ```
 
 首次启动会创建空 CIDR 来源文件。请分别把适用于两个池的 IPv6 CIDR 写入 `/data/ipv60/ipv60.txt` 和 `/data/ipv6/ipv6.txt`。
 
-## HTTPS 域名配置
+## 配置与挂载
 
-CF 和 G 系域名均直接读取共享挂载的 XMan `config/settings.yaml`，不在 `.env` 重复维护：
-
-- `ipv60`：读取 `cf1.domains` 与 `cf2.domains`，合并去重。
-- `ipv6`：只读取 `g1.domains`，且必须恰好配置一个有效域名；G2/G3 不参与此扫描策略。
-- `ipv60` 每个 IP 首先按 IPv6 数值稳定选择主域名；主域名失败后再尝试另外两个 CF 域名。
-- `ipv6` 每个 IP 只测试 G1：执行 3 次带 SNI、带 HTTP Host 的完整 HTTPS 测试。
-- Compose 将 `./config/settings.yaml` 只读挂载到容器 `/config/settings.yaml`。
-
-CF 池至少配置 3 个有效域名；G 池的 `g1.domains` 必须恰好 1 个有效域名。G1 只进行常规 SNI + Host 的 HTTPS 检测，不执行无 SNI 或 TCP-only 回退。
+IP Pool Manager 不再读取或挂载 XMan 的 `config/settings.yaml`。Compose 保留数据目录 `./data:/data`；本次不修改数据目录内容，也不迁移或清理 SQLite 数据库。
 
 ## API
 
@@ -87,4 +77,4 @@ CF 池至少配置 3 个有效域名；G 池的 `g1.domains` 必须恰好 1 个�
 
 ## 升级提示
 
-升级前备份 NAS 上现有 `data/`。新版本不再需要 CloudflareST 二进制文件和 `./bin:/opt/ip-pool/bin` 挂载；不要删除或覆盖数据目录。旧的 `/data/quality/ip_quality.sqlite3` 会保留，但不会自动拆分迁移到两个新数据库。
+升级前备份 NAS 上现有 `data/`。本次升级仅取消 IP Pool Manager 对 XMan `settings.yaml` 的挂载和依赖；`/data` 数据卷保持不变。旧版 `domain_faults.sqlite3` 保留，可通过历史故障接口读取，但不会影响 TCP 扫描。
