@@ -4,9 +4,9 @@ from pathlib import Path
 DATA_DIR = Path(os.getenv("DATA_DIR", "/data"))
 API_TOKEN = os.getenv("API_TOKEN", "")
 
-TCP_TIMEOUT = float(os.getenv("TCP_TIMEOUT", os.getenv("HTTPS_TIMEOUT", "3")))
-TCP_ATTEMPTS = int(os.getenv("TCP_ATTEMPTS", os.getenv("HTTPS_ATTEMPTS", "4")))
-TCP_CONCURRENCY = int(os.getenv("TCP_CONCURRENCY", os.getenv("HTTPS_CONCURRENCY", "20")))
+TCP_TIMEOUT = float(os.getenv("TCP_TIMEOUT", "3"))
+TCP_ATTEMPTS = int(os.getenv("TCP_ATTEMPTS", "4"))
+TCP_CONCURRENCY = int(os.getenv("TCP_CONCURRENCY", "20"))
 
 POOL_MAX = int(os.getenv("POOL_MAX", "30"))
 POOL_MIN = int(os.getenv("POOL_MIN", "12"))
