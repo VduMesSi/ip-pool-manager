@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
-from .config import DATA_DIR, API_TOKEN, SCHEDULER_ENABLED, HTTPS_TEST_HOSTS, SETTINGS_ERROR
+from .config import DATA_DIR, API_TOKEN, SCHEDULER_ENABLED
 from .engine import PoolEngine
 from .faults import DomainFaultStore
 from .scheduler import start_scheduler, stop_scheduler, run_full_cycle
@@ -11,14 +11,8 @@ from .scheduler import start_scheduler, stop_scheduler, run_full_cycle
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 domain_faults = DomainFaultStore(DATA_DIR / "quality" / "domain_faults.sqlite3")
-for family, label in (("ipv60", "CF 系"), ("ipv6", "G 系")):
-    if len(HTTPS_TEST_HOSTS[family]) < 3:
-        domain_faults.report(
-            family, "XMan settings.yaml", "dns_config",
-            SETTINGS_ERROR or f"{label}测试域名需要至少 3 个有效域名，当前为 {len(HTTPS_TEST_HOSTS[family])}",
-        )
-    else:
-        domain_faults.report(family, "XMan settings.yaml", None, "")
+# Keep the historical domain-fault database readable for API compatibility.
+# TCP-only scans no longer create or depend on domain-fault records.
 engines = {family: PoolEngine(family, DATA_DIR, domain_faults) for family in ("ipv60", "ipv6")}
 
 
@@ -60,8 +54,9 @@ def health():
         "scheduler_enabled": SCHEDULER_ENABLED,
         "scheduler_timezone": "Asia/Taipei",
         "scheduler_run_times": ["07:30", "13:30", "19:30"],
-        "test_hosts": {family: list(hosts) for family, hosts in HTTPS_TEST_HOSTS.items()},
-        "settings_error": SETTINGS_ERROR,
+        "scan_mode": "TCP/443",
+        "test_hosts": {"ipv60": [], "ipv6": []},
+        "settings_error": None,
     }
 
 
@@ -71,8 +66,9 @@ def status(authorization: str | None = Header(default=None)):
     return {
         **{family: engine.status() for family, engine in engines.items()},
         "domain_faults": domain_faults.recent(20),
-        "test_hosts": {family: list(hosts) for family, hosts in HTTPS_TEST_HOSTS.items()},
-        "settings_error": SETTINGS_ERROR,
+        "scan_mode": "TCP/443",
+        "test_hosts": {"ipv60": [], "ipv6": []},
+        "settings_error": None,
     }
 
 

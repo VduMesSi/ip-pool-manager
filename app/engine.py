@@ -3,8 +3,7 @@ from bisect import bisect_right
 from pathlib import Path
 
 from .config import (
-    HTTPS_TEST_HOSTS, HTTPS_TEST_PATHS, HTTPS_TIMEOUT,
-    HTTPS_ATTEMPTS, HTTPS_CONCURRENCY, POOL_MAX, POOL_MIN,
+    TCP_TIMEOUT, TCP_ATTEMPTS, TCP_CONCURRENCY, POOL_MAX, POOL_MIN,
     ADD_PER_REFRESH, FRESH_TOP, IPV6_SCAN_TARGET, COOLDOWN_MIN,
     COOLDOWN_MAX, BURN_SECONDS
 )
@@ -71,7 +70,7 @@ class PoolEngine:
             }
 
     def _read_candidates(self, result_path=None):
-        """Read successful native HTTPS scan results from the compatible CSV."""
+        """Read successful TCP/443 scan results from the compatible CSV."""
         rows_out = []
         path = Path(result_path) if result_path else self.result
         if not path.exists():
@@ -83,7 +82,7 @@ class PoolEngine:
             log.exception("%s result CSV read failed: %s", self.family, path)
             return rows_out
         if not rows or len(rows[0]) < 5 or rows[0][4].strip() != "平均延迟":
-            log.error("%s HTTPS result CSV has an unexpected header", self.family)
+            log.error("%s scan result CSV has an unexpected header", self.family)
             return rows_out
         best = {}
         for row in rows[1:]:
@@ -104,8 +103,6 @@ class PoolEngine:
         if not self.scan_lock.acquire(blocking=False):
             return {"ok": False, "reason": "scan_already_running"}
         try:
-            if len(HTTPS_TEST_HOSTS[self.family]) < 3:
-                return {"ok": False, "reason": "https_test_requires_three_hosts"}
             if not self.source.is_file():
                 return {"ok": False, "reason": f"source file not found: {self.source}"}
             raw_lines = self.source.read_text(encoding="utf-8-sig").splitlines()
@@ -149,19 +146,10 @@ class PoolEngine:
                 idx = bisect_right(cumulative_ends, offset)
                 previous = cumulative_ends[idx - 1] if idx else 0
                 sampled.append(str(ipaddress.IPv6Address(ranges[idx][0] + offset - previous)))
-            # Recheck a bounded number of candidates that previously exhausted
-            # all three HTTPS domains before spending the remaining scan budget
-            # on fresh random CIDR samples.
-            pending = [
-                item["ip"] for item in self.fault_store.pending_candidates(self.family, limit=300)
-                if valid_ip(item["ip"], 6)
-            ] if self.fault_store is not None else []
-            sampled = list(dict.fromkeys(pending + sampled))[:max(target, len(pending))]
+            sampled = list(dict.fromkeys(sampled))
             latency_limit = 185 if self.family == "ipv60" else 120
             results = scan_batch(
-                sampled, HTTPS_TEST_HOSTS[self.family], HTTPS_TEST_PATHS[self.family], HTTPS_ATTEMPTS,
-                HTTPS_CONCURRENCY, HTTPS_TIMEOUT, latency_limit,
-                fault_store=self.fault_store, family=self.family,
+                sampled, TCP_ATTEMPTS, TCP_CONCURRENCY, TCP_TIMEOUT, latency_limit,
             )
             qualified = [r for r in results if r.get("qualified")]
             rows = []
@@ -169,8 +157,7 @@ class PoolEngine:
                 rows.append([
                     r["ip"], r["sent"], r["received"], f'{r["loss"]:.2f}%',
                     f'{r["latency"]:.2f}', "", "", f'{r["tcp_ms"]:.2f}',
-                    f'{r["tls_ms"]:.2f}', f'{r["ttfb_ms"]:.2f}', f'{r["https_ms"]:.2f}',
-                    r["status"], r["host"],
+                    "", "", "", "", "",
                 ])
             temp = self.result.with_name(f".{self.result.name}.tmp")
             try:
@@ -181,19 +168,17 @@ class PoolEngine:
                 temp.replace(self.result)
             finally:
                 temp.unlink(missing_ok=True)
-            log.info("%s native HTTPS scan: targets=%d passed=%d hosts=%d",
-                     self.family, len(sampled), len(qualified), len(HTTPS_TEST_HOSTS[self.family]))
+            log.info("%s TCP/443 scan: targets=%d passed=%d attempts=%d",
+                     self.family, len(sampled), len(qualified), TCP_ATTEMPTS)
             return {"ok": True, "targets": len(sampled), "candidates": len(qualified),
                     "failed": len(results) - len(qualified)}
         except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
-            log.exception("%s native HTTPS scan failed", self.family)
-            return {"ok": False, "reason": "https_scan_failed", "detail": str(exc)}
+            log.exception("%s TCP/443 scan failed", self.family)
+            return {"ok": False, "reason": "tcp_scan_failed", "detail": str(exc)}
         finally:
             self.scan_lock.release()
 
     def refresh(self):
-        if len(HTTPS_TEST_HOSTS[self.family]) < 3:
-            return {"ok": False, "reason": "https_test_requires_three_hosts"}
         candidates = self._read_candidates()
         if not candidates:
             return {"ok": False, "reason": "no_valid_candidates"}
@@ -233,10 +218,8 @@ class PoolEngine:
         accepted = []
         if batch and want > 0:
             checks = scan_batch(
-                [ip for ip, _ in batch], HTTPS_TEST_HOSTS[self.family], HTTPS_TEST_PATHS[self.family],
-                HTTPS_ATTEMPTS, HTTPS_CONCURRENCY, HTTPS_TIMEOUT,
+                [ip for ip, _ in batch], TCP_ATTEMPTS, TCP_CONCURRENCY, TCP_TIMEOUT,
                 185 if self.family == "ipv60" else 120,
-                fault_store=self.fault_store, family=self.family,
             )
             passed = {item["ip"] for item in checks if item.get("qualified")}
             for ip, lat in batch:
