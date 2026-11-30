@@ -8,8 +8,7 @@ import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from .config import (DATA_DIR, HTTPS_TEST_HOSTS, HTTPS_TEST_PATHS, HTTPS_TIMEOUT,
-                     HTTPS_ATTEMPTS, HTTPS_CONCURRENCY, test_hosts_error)
+from .config import DATA_DIR, TCP_TIMEOUT, TCP_ATTEMPTS, TCP_CONCURRENCY
 from .quality import QualityStore
 from .scanner import scan_batch, CSV_HEADER
 
@@ -64,14 +63,9 @@ def _source_candidates(engine, quality, count):
     excluded.update(engine.state.get("ips",{}).keys())
     now=time.time()
     excluded.update(ip for ip,until in engine.state.get("burned",{}).items() if float(until)>now)
-    pending = [
-        item["ip"] for item in engine.fault_store.pending_candidates(engine.family, limit=300)
-        if ipaddress.ip_address(item["ip"]).version == 6
-    ] if engine.fault_store is not None else []
-    pending = [ip for ip in pending if ip not in excluded]
-    excluded.update(pending)
-    fresh = _random_source_ips(networks, max(0, count-len(pending)), excluded)
-    return pending + fresh
+    fresh = _random_source_ips(networks, count, excluded)
+    return fresh
+
 
 def _internet_ok():
     """Pass on >=2/3 TCP/443 targets in round 1; otherwise retry up to two more rounds."""
@@ -120,7 +114,7 @@ def _write_csv_atomic(path,header,rows):
 def _parse_csv(path,family):
     with path.open("r",encoding="utf-8-sig",newline="") as f: rows=list(csv.reader(f))
     if not rows or len(rows[0])<5 or rows[0][4].strip()!="平均延迟":
-        raise RuntimeError(f"unexpected HTTPS result CSV format: {path}")
+        raise RuntimeError(f"unexpected scan result CSV format: {path}")
     out={}
     for row in rows[1:]:
         if len(row)<5: continue
@@ -140,28 +134,13 @@ def _run_batch(engine,ips,batch_no,quality,day):
     if not engine.scan_lock.acquire(blocking=False):
         raise RuntimeError(f"{engine.family} scan already running; batch skipped")
     try:
-        configured_hosts = HTTPS_TEST_HOSTS[engine.family]
-        config_error = test_hosts_error(engine.family, configured_hosts)
-        if config_error:
-            raise RuntimeError(config_error)
         started=time.monotonic()
         latency_limit=MAX_LATENCY[engine.family]
-        results=scan_batch(
-            ips,HTTPS_TEST_HOSTS[engine.family],HTTPS_TEST_PATHS[engine.family],HTTPS_ATTEMPTS,
-            HTTPS_CONCURRENCY,HTTPS_TIMEOUT,latency_limit,
-            fault_store=engine.fault_store, family=engine.family,
-        )
-        # Preserve per-IP loss samples. Only confirmed shared test-domain
-        # outages are excluded; an individual G1 TLS/HTTP failure is IP loss.
+        results=scan_batch(ips,TCP_ATTEMPTS,TCP_CONCURRENCY,TCP_TIMEOUT,latency_limit)
+        # Every target contributes its measured TCP success/loss to daily quality.
+        # Four successful connections are required for a candidate; any loss
+        # invalidates that day's permanent-library qualification.
         for item in results:
-            if engine.family == "ipv60" and item.get("domain_fault"):
-                log.error("%s multi-domain fallback unresolved; IP quality deferred: host=%s error=%s",
-                         engine.family,item.get("host"),item.get("error"))
-                continue
-            if engine.family == "ipv6" and item.get("domain_unavailable"):
-                log.error("G1 test hostname outage confirmed; batch quality deferred: host=%s",
-                         item.get("host"))
-                continue
             latency=item.get("latency")
             if latency is None:
                 latency=latency_limit+1.0
@@ -172,8 +151,7 @@ def _run_batch(engine,ips,batch_no,quality,day):
             rows.append([
                 item["ip"],item["sent"],item["received"],f'{item["loss"]:.2f}%',
                 f'{item["latency"]:.2f}',"","",f'{item["tcp_ms"]:.2f}',
-                f'{item["tls_ms"]:.2f}',f'{item["ttfb_ms"]:.2f}',f'{item["https_ms"]:.2f}',
-                item["status"],item["host"],
+                "","","","","",
             ])
         existing={}
         if engine.result.is_file():
@@ -189,7 +167,7 @@ def _run_batch(engine,ips,batch_no,quality,day):
         merged=(row for _,(_,_,row) in sorted(existing.items(),key=lambda x:x[1][0]))
         _write_csv_atomic(engine.result,CSV_HEADER,merged)
         log.info(
-            "%s native HTTPS batch %d: targets=%d passed=%d duration=%.1fs",
+            "%s TCP/443 batch %d: targets=%d passed=%d duration=%.1fs",
             engine.family,batch_no,len(ips),len(passed),time.monotonic()-started,
         )
         return len(passed)
