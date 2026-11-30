@@ -6,40 +6,52 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from app.scheduler import _run_batch
+from app.config import TCP_ATTEMPTS, TCP_CONCURRENCY, TCP_TIMEOUT
+from app.scheduler import MAX_LATENCY, _run_batch
 
 
-class SchedulerG1QualityTests(unittest.TestCase):
-    def _run(self, domain_unavailable):
+class SchedulerTCPQualityTests(unittest.TestCase):
+    def _run(self, family, result):
         with tempfile.TemporaryDirectory() as directory:
             ip = "2001:db8::10"
             day = date(2026, 11, 29)
             engine = SimpleNamespace(
-                family="ipv6",
+                family=family,
                 scan_lock=threading.Lock(),
-                result=Path(directory) / "result_ipv6.csv",
+                result=Path(directory) / f"result_{family}.csv",
                 fault_store=None,
             )
             quality = Mock()
-            result = {
-                "ip": ip, "host": "g1.example.net", "sent": 3, "received": 2,
-                "loss": 100.0 / 3.0, "latency": 18.0, "tcp_ms": 18.0,
-                "tls_ms": 8.0, "ttfb_ms": 10.0, "https_ms": 36.0, "status": 200,
-                "domain_fault": "tls_sni", "domain_unavailable": domain_unavailable,
-                "error": "one TLS attempt failed", "qualified": False,
-            }
-            with patch("app.scheduler.scan_batch", return_value=[result]):
-                with patch.dict("app.scheduler.HTTPS_TEST_HOSTS", {"ipv6": ("g1.example.net",)}):
-                    _run_batch(engine, [ip], 1, quality, day)
+            with patch("app.scheduler.scan_batch", return_value=[result]) as scan:
+                _run_batch(engine, [ip], 1, quality, day)
+            scan.assert_called_once_with(
+                [ip], TCP_ATTEMPTS, TCP_CONCURRENCY, TCP_TIMEOUT, MAX_LATENCY[family]
+            )
             return quality, ip, day
 
-    def test_individual_g1_tls_failure_is_recorded_as_ip_loss(self):
-        quality, ip, day = self._run(False)
-        quality.record.assert_called_once_with(ip, "ipv6", day, 18.0, 100.0 / 3.0)
+    def test_both_pools_record_partial_tcp_loss(self):
+        for family in ("ipv60", "ipv6"):
+            with self.subTest(family=family):
+                result = {
+                    "ip": "2001:db8::10", "sent": 4, "received": 3,
+                    "loss": 25.0, "latency": 18.0, "tcp_ms": 18.0,
+                    "qualified": False,
+                }
+                quality, ip, day = self._run(family, result)
+                quality.record.assert_called_once_with(ip, family, day, 18.0, 25.0)
 
-    def test_confirmed_batch_domain_outage_is_not_recorded_as_ip_loss(self):
-        quality, _, _ = self._run(True)
-        quality.record.assert_not_called()
+    def test_both_pools_record_total_tcp_failure_as_full_loss(self):
+        for family in ("ipv60", "ipv6"):
+            with self.subTest(family=family):
+                result = {
+                    "ip": "2001:db8::10", "sent": 4, "received": 0,
+                    "loss": 100.0, "latency": None, "tcp_ms": None,
+                    "qualified": False,
+                }
+                quality, ip, day = self._run(family, result)
+                quality.record.assert_called_once_with(
+                    ip, family, day, MAX_LATENCY[family] + 1.0, 100.0
+                )
 
 
 if __name__ == "__main__":
