@@ -13,8 +13,8 @@ from .scanner import scan_batch, CSV_HEADER
 log = logging.getLogger("ip-pool")
 
 FAMILIES = {
-    "ipv60": {"source": "ipv60.txt", "result": "result_ipv60.csv", "state": "pool_state_ipv60.json"},
-    "ipv6": {"source": "ipv6.txt", "result": "result_ipv6.csv", "state": "pool_state_ipv6.json"},
+    "lax": {"source": "lax.txt", "result": "result_lax.csv", "state": "pool_state_lax.json"},
+    "jpn": {"source": "jpn.txt", "result": "result_jpn.csv", "state": "pool_state_jpn.json"},
 }
 
 def valid_ip(value, version):
@@ -147,7 +147,7 @@ class PoolEngine:
                 previous = cumulative_ends[idx - 1] if idx else 0
                 sampled.append(str(ipaddress.IPv6Address(ranges[idx][0] + offset - previous)))
             sampled = list(dict.fromkeys(sampled))
-            latency_limit = 185 if self.family == "ipv60" else 120
+            latency_limit = 185 if self.family == "lax" else 120
             results = scan_batch(
                 sampled, TCP_ATTEMPTS, TCP_CONCURRENCY, TCP_TIMEOUT, latency_limit,
             )
@@ -219,7 +219,7 @@ class PoolEngine:
         if batch and want > 0:
             checks = scan_batch(
                 [ip for ip, _ in batch], TCP_ATTEMPTS, TCP_CONCURRENCY, TCP_TIMEOUT,
-                185 if self.family == "ipv60" else 120,
+                185 if self.family == "lax" else 120,
             )
             passed = {item["ip"] for item in checks if item.get("qualified")}
             for ip, lat in batch:
