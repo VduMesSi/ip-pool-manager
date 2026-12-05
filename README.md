@@ -64,7 +64,7 @@ IPv4 不参与扫描和池管理。所有新测试目标均从用户配置的自
 
 ## 配置与挂载
 
-IP Pool Manager 不再读取或挂载 XMan 的 `config/settings.yaml`。Compose 保留数据目录 `./data:/data`；本次不修改数据目录内容，也不迁移或清理 SQLite 数据库。
+IP Pool Manager 不再读取或挂载 XMan 的 `config/settings.yaml`。Compose 保留数据目录 `./data:/data`。首次启动时会自动将旧目录、池文件和质量数据库重命名为 `lax` / `jpn`，并把 SQLite 中的 family 标记同步改名；迁移不会覆盖已存在的新文件，遇到同名冲突会保留旧数据并记录警告。升级前请先备份整个 `data/` 目录。
 
 ## API
 
@@ -73,7 +73,7 @@ IP Pool Manager 不再读取或挂载 XMan 的 `config/settings.yaml`。Compose 
 - `GET /api/v1/status`
 - `GET /api/v1/lax/pool`、`GET /api/v1/jpn/pool`
 - `POST /api/v1/scan-cycle`
-- 两个池均支持 `/{family}/scan`、`refresh`、`scan-refresh`、`result`。
+- 两个池均支持 `/{family}/scan`、`refresh`、`scan-refresh`、`result`。旧 API family 名称仍有兼容映射，但新客户端应使用 `lax` / `jpn`。
 
 ## 升级提示
 
