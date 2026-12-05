@@ -15,6 +15,7 @@ log = logging.getLogger("ip-pool")
 FAMILIES = {
     "lax": {"source": "lax.txt", "result": "result_lax.csv", "state": "pool_state_lax.json"},
     "jpn": {"source": "jpn.txt", "result": "result_jpn.csv", "state": "pool_state_jpn.json"},
+    "fra": {"source": "fra.txt", "result": "result_fra.csv", "state": "pool_state_fra.json"},
 }
 
 def valid_ip(value, version):
@@ -147,7 +148,7 @@ class PoolEngine:
                 previous = cumulative_ends[idx - 1] if idx else 0
                 sampled.append(str(ipaddress.IPv6Address(ranges[idx][0] + offset - previous)))
             sampled = list(dict.fromkeys(sampled))
-            latency_limit = 185 if self.family == "lax" else 120
+            latency_limit = {"lax": 185, "jpn": 120, "fra": 200}[self.family]
             results = scan_batch(
                 sampled, TCP_ATTEMPTS, TCP_CONCURRENCY, TCP_TIMEOUT, latency_limit,
             )
@@ -219,7 +220,7 @@ class PoolEngine:
         if batch and want > 0:
             checks = scan_batch(
                 [ip for ip, _ in batch], TCP_ATTEMPTS, TCP_CONCURRENCY, TCP_TIMEOUT,
-                185 if self.family == "lax" else 120,
+                {"lax": 185, "jpn": 120, "fra": 200}[self.family],
             )
             passed = {item["ip"] for item in checks if item.get("qualified")}
             for ip, lat in batch:
