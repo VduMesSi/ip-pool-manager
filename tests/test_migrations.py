@@ -49,6 +49,31 @@ class MigrationTests(unittest.TestCase):
                 self.assertEqual(permanent, family)
                 self.assertFalse((quality / f"{'ipv60' if family == 'lax' else 'ipv6'}.sqlite3").exists())
 
+
+    def test_domain_fault_database_family_labels_are_migrated(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            quality = root / "quality"
+            quality.mkdir()
+            path = quality / "domain_faults.sqlite3"
+            with sqlite3.connect(path) as db:
+                db.executescript("""
+                    CREATE TABLE domain_state(family TEXT, host TEXT);
+                    CREATE TABLE domain_events(family TEXT, host TEXT);
+                    CREATE TABLE candidate_verifications(family TEXT, ip TEXT);
+                """)
+                for old in ("ipv60", "ipv6"):
+                    db.execute("INSERT INTO domain_state VALUES(?, 'example.test')", (old,))
+                    db.execute("INSERT INTO domain_events VALUES(?, 'example.test')", (old,))
+                    db.execute("INSERT INTO candidate_verifications VALUES(?, '2001:db8::1')", (old,))
+
+            migrate_legacy_data(root)
+
+            with sqlite3.connect(path) as db:
+                for table in ("domain_state", "domain_events", "candidate_verifications"):
+                    families = {row[0] for row in db.execute(f"SELECT family FROM {table}")}
+                    self.assertEqual(families, {"lax", "jpn"})
+
     def test_existing_canonical_file_is_never_overwritten(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
