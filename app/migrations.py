@@ -30,7 +30,7 @@ def _migrate_quality_database(path: Path) -> None:
         return
     with sqlite3.connect(path, timeout=30) as db:
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        for table in ("ip_daily_quality", "permanent_ips", "domain_events"):
+        for table in ("ip_daily_quality", "permanent_ips", "domain_events", "domain_state", "candidate_verifications"):
             if table in tables:
                 columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
                 if "family" in columns:
@@ -76,3 +76,5 @@ def migrate_legacy_data(data_dir: Path) -> None:
         _move_if_missing(quality / "ipv6.sqlite3", quality / "jpn.sqlite3")
         _migrate_quality_database(quality / "lax.sqlite3")
         _migrate_quality_database(quality / "jpn.sqlite3")
+        # Preserve readable legacy incident history while normalizing its family labels.
+        _migrate_quality_database(quality / "domain_faults.sqlite3")
