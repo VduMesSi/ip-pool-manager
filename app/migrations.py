@@ -30,7 +30,7 @@ def _migrate_quality_database(path: Path) -> None:
         return
     with sqlite3.connect(path, timeout=30) as db:
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        for table in ("ip_daily_quality", "permanent_ips"):
+        for table in ("ip_daily_quality", "permanent_ips", "domain_events"):
             if table in tables:
                 columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
                 if "family" in columns:
