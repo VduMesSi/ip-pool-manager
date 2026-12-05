@@ -206,9 +206,16 @@ async def run_full_cycle(engines, fra_engine=None):
             seen=set(candidates[family])
             candidates[family].extend(ip for ip in more if ip not in seen)
             candidates[family]=candidates[family][:TOTAL_TARGET-sum(len(v) for k,v in candidates.items() if k!=family)]
+        fra_errors=[]
         if fra_engine is not None:
             # FRA receives the same per-pool sample quota, outside the production 3000-target budget.
-            candidates["fra"]=_source_candidates(fra_engine,qualities["fra"],TOTAL_TARGET//2)
+            # A bad FRA source file must not prevent either production pool from running.
+            try:
+                candidates["fra"]=_source_candidates(fra_engine,qualities["fra"],TOTAL_TARGET//2)
+            except Exception as exc:
+                log.exception("FRA standby source preparation failed; continuing production pools")
+                candidates["fra"]=[]
+                fra_errors.append({"stage":"source","detail":str(exc)})
         queues={f:[v[i:i+BATCH_SIZE] for i in range(0,len(v),BATCH_SIZE)] for f,v in candidates.items()}
         engines_all={**engines}
         if fra_engine is not None: engines_all["fra"]=fra_engine
@@ -225,7 +232,6 @@ async def run_full_cycle(engines, fra_engine=None):
                  production_targets,len(candidates["lax"]),len(candidates["jpn"]),
                  len(candidates.get("fra",[])),len(schedule))
         completed=[]
-        fra_errors=[]
         for index,(family,ips) in enumerate(schedule,1):
             if not _internet_ok():
                 log.error("cycle aborted before batch %d: WAN check failed",index)
