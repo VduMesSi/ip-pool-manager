@@ -46,6 +46,12 @@ class PermanentQualityTests(unittest.TestCase):
         self.assertEqual(self.store.active("jpn"), [])
         self.assertIn(ip, self.store.known("jpn"))
 
+    def test_fra_requires_seven_days_strictly_below_185ms(self):
+        passed = "2001:db8::5"
+        boundary = "2001:db8::6"
+        self._record_days(passed, "fra", 184.9)
+        self._record_days(boundary, "fra", 185.0)
+        self.assertEqual(self.store.active("fra"), [(passed, 184.9)])
 
 if __name__ == "__main__":
     unittest.main()
