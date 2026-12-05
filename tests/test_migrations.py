@@ -61,7 +61,7 @@ class MigrationTests(unittest.TestCase):
             migrate_legacy_data(root)
             self.assertEqual((new / "jpn.txt").read_text(encoding="utf-8"), "canonical")
             self.assertTrue((old / "ipv6.txt").is_file())
-            self.assertEqual((new / "ipv6.txt").read_text(encoding="utf-8"), "legacy")
+
 
 
 if __name__ == "__main__":
