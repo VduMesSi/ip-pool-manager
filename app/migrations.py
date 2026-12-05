@@ -42,7 +42,18 @@ def migrate_legacy_data(data_dir: Path) -> None:
     """One-time, idempotent on-disk rename; preserve the existing pool and quality records."""
     data_dir = Path(data_dir)
     for old, new in LEGACY_FAMILIES.items():
-        _move_if_missing(data_dir / old, data_dir / new)
+        old_dir, new_dir = data_dir / old, data_dir / new
+        if old_dir.is_dir() and new_dir.is_dir():
+            for source in old_dir.iterdir():
+                if source.is_file():
+                    _move_if_missing(source, new_dir / source.name)
+            try:
+                old_dir.rmdir()
+            except OSError:
+                # Keep the legacy directory if it contains conflicts or subdirectories.
+                pass
+        else:
+            _move_if_missing(old_dir, new_dir)
 
     # Rename family-specific files inside canonical directories when a directory
     # had already been created by a partial/manual migration.
