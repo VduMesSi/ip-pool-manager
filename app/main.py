@@ -16,11 +16,13 @@ domain_faults = DomainFaultStore(DATA_DIR / "quality" / "domain_faults.sqlite3")
 # Keep the historical domain-fault database readable for API compatibility.
 # TCP-only scans no longer create or depend on domain-fault records.
 engines = {family: PoolEngine(family, DATA_DIR, domain_faults) for family in ("lax", "jpn")}
+# FRA is a standby-only engine: never add it to the production engine mapping.
+fra_engine = PoolEngine("fra", DATA_DIR, domain_faults)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    tasks = start_scheduler(engines) if SCHEDULER_ENABLED else []
+    tasks = start_scheduler(engines, fra_engine) if SCHEDULER_ENABLED else []
     logging.getLogger("ip-pool.scheduler").info(
         "automatic scheduler %s; timezone=Asia/Taipei; allowed run times=07:30,13:30,19:30",
         "enabled" if SCHEDULER_ENABLED else "disabled",
@@ -33,6 +35,13 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="NAS IP Pool Manager", version="0.7.0", lifespan=lifespan)
+
+
+def resolve_engine(family: str):
+    family = {"ipv60": "lax", "ipv6": "jpn"}.get(family, family)
+    if family == "fra":
+        return fra_engine
+    return engines.get(family)
 
 
 def authorize(authorization: str | None):
@@ -67,6 +76,7 @@ def status(authorization: str | None = Header(default=None)):
     authorize(authorization)
     return {
         **{family: engine.status() for family, engine in engines.items()},
+        "fra_standby": fra_engine.status(),
         "domain_faults": domain_faults.recent(20),
         "scan_mode": "TCP/443",
         "test_hosts": {"lax": [], "jpn": []},
@@ -77,19 +87,19 @@ def status(authorization: str | None = Header(default=None)):
 @app.get("/api/v1/{family}/pool")
 def pool(family: str, authorization: str | None = Header(default=None)):
     authorize(authorization)
-    family = {"ipv60": "lax", "ipv6": "jpn"}.get(family, family)
-    if family not in engines:
+    engine = resolve_engine(family)
+    if engine is None:
         raise HTTPException(404, "unknown family")
-    return engines[family].status()
+    return engine.status()
 
 
 @app.post("/api/v1/{family}/scan")
 def scan(family: str, authorization: str | None = Header(default=None)):
     authorize(authorization)
-    family = {"ipv60": "lax", "ipv6": "jpn"}.get(family, family)
-    if family not in engines:
+    engine = resolve_engine(family)
+    if engine is None:
         raise HTTPException(404, "unknown family")
-    result = engines[family].run_scan()
+    result = engine.run_scan()
     if not result.get("ok"):
         raise HTTPException(409, result)
     return result
@@ -98,29 +108,29 @@ def scan(family: str, authorization: str | None = Header(default=None)):
 @app.post("/api/v1/{family}/refresh")
 def refresh(family: str, authorization: str | None = Header(default=None)):
     authorize(authorization)
-    family = {"ipv60": "lax", "ipv6": "jpn"}.get(family, family)
-    if family not in engines:
+    engine = resolve_engine(family)
+    if engine is None:
         raise HTTPException(404, "unknown family")
-    return engines[family].refresh()
+    return engine.refresh()
 
 
 @app.post("/api/v1/{family}/scan-refresh")
 def scan_refresh(family: str, authorization: str | None = Header(default=None)):
     authorize(authorization)
-    family = {"ipv60": "lax", "ipv6": "jpn"}.get(family, family)
-    if family not in engines:
+    engine = resolve_engine(family)
+    if engine is None:
         raise HTTPException(404, "unknown family")
-    result = engines[family].run_scan()
+    result = engine.run_scan()
     if not result.get("ok"):
         raise HTTPException(409, result)
-    result["pool"] = engines[family].refresh()
+    result["pool"] = engine.refresh()
     return result
 
 
 @app.post("/api/v1/scan-cycle")
 async def scan_cycle(authorization: str | None = Header(default=None)):
     authorize(authorization)
-    result = await run_full_cycle(engines)
+    result = await run_full_cycle(engines, fra_engine)
     if not result.get("ok"):
         raise HTTPException(409, result)
     return result
@@ -130,11 +140,11 @@ async def scan_cycle(authorization: str | None = Header(default=None)):
 def mark_result(family: str, payload: ResultInput,
                 authorization: str | None = Header(default=None)):
     authorize(authorization)
-    family = {"ipv60": "lax", "ipv6": "jpn"}.get(family, family)
-    if family not in engines:
+    engine = resolve_engine(family)
+    if engine is None:
         raise HTTPException(404, "unknown family")
     try:
-        engines[family].mark_result(payload.ip, payload.success)
+        engine.mark_result(payload.ip, payload.success)
     except (ValueError, KeyError) as e:
         raise HTTPException(400, str(e))
     return {"ok": True}
