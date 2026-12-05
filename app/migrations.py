@@ -46,7 +46,8 @@ def migrate_legacy_data(data_dir: Path) -> None:
         if old_dir.is_dir() and new_dir.is_dir():
             for source in old_dir.iterdir():
                 if source.is_file():
-                    _move_if_missing(source, new_dir / source.name)
+                    target_name = STATE_FILES.get(source.name, source.name)
+                    _move_if_missing(source, new_dir / target_name)
             try:
                 old_dir.rmdir()
             except OSError:
