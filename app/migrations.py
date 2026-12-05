@@ -60,9 +60,9 @@ def migrate_legacy_data(data_dir: Path) -> None:
     for directory in (data_dir / "lax", data_dir / "jpn"):
         if directory.is_dir():
             for old_name, new_name in STATE_FILES.items():
-                if old_name.startswith("ipv60") or old_name.startswith("result_ipv60") or old_name.startswith("pool_state_ipv60"):
+                if old_name.startswith(("ipv60", "result_ipv60", "pool_state_ipv60")):
                     expected_dir = "lax"
-                elif old_name.startswith("ipv6") or old_name.startswith("result_ipv6") or old_name.startswith("pool_state_ipv6"):
+                elif old_name.startswith(("ipv6", "result_ipv6", "pool_state_ipv6")):
                     expected_dir = "jpn"
                 else:
                     continue
