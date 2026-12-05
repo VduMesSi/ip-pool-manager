@@ -30,7 +30,7 @@ class SchedulerTCPQualityTests(unittest.TestCase):
             return quality, ip, day
 
     def test_both_pools_record_partial_tcp_loss(self):
-        for family in ("ipv60", "ipv6"):
+        for family in ("lax", "jpn"):
             with self.subTest(family=family):
                 result = {
                     "ip": "2001:db8::10", "sent": 4, "received": 3,
@@ -41,7 +41,7 @@ class SchedulerTCPQualityTests(unittest.TestCase):
                 quality.record.assert_called_once_with(ip, family, day, 18.0, 25.0)
 
     def test_both_pools_record_total_tcp_failure_as_full_loss(self):
-        for family in ("ipv60", "ipv6"):
+        for family in ("lax", "jpn"):
             with self.subTest(family=family):
                 result = {
                     "ip": "2001:db8::10", "sent": 4, "received": 0,

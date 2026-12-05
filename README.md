@@ -2,8 +2,8 @@
 
 NAS 端 IPv6 地址池管理服务，维护两个完全隔离的池：
 
-- `ipv60`：CF1/CF2 节点使用。
-- `ipv6`：G 系列及其他节点使用。
+- `lax`：CF1/CF2 节点使用。
+- `jpn`：G 系列及其他节点使用。
 
 IPv4 不参与扫描和池管理。所有新测试目标均从用户配置的自有 IPv6 CIDR 中随机抽样；不会从 Cloudflare 官方网段生成地址，也不会把历史优质 IP 按比例混入扫描目标。当前池、永久库和 burn 地址会从当轮随机抽样中排除。
 
@@ -15,14 +15,14 @@ IPv4 不参与扫描和池管理。所有新测试目标均从用户配置的自
 - 记录发送次数、成功次数、丢包率和成功连接的平均 TCP 建连时间。
 - 只有 4 次全部成功（丢包率 0%）且平均 TCP 延迟达到对应候选门槛，才写入本轮合格候选。
 - 不执行 TLS 握手、HTTP 请求或下载测速。
-- `ipv60` 与 `ipv6` 使用完全相同的探测流程，不读取 XMan `config/settings.yaml`，也不依赖 CF/G 域名配置。
+- `lax` 与 `jpn` 使用完全相同的探测流程，不读取 XMan `config/settings.yaml`，也不依赖 CF/G 域名配置。
 
 ## 扫描调度与当前池
 
 - 每轮最多测试 3000 个地址，两个池各最多 1500 个；一个池来源不足时，另一个池可补足总量。
 - 每批最多 300 个地址，两个池交替执行。
 - 并发数 20，每个 IP 测试 4 次，Compose 默认超时 3 秒（可配置）。
-- 候选平均 TCP 延迟门槛：`ipv60` 不高于 185ms；`ipv6` 不高于 120ms。
+- 候选平均 TCP 延迟门槛：`lax` 不高于 185ms；`jpn` 不高于 120ms。
 - 丢包率必须为 0%，才可进入当轮候选 CSV。
 - 批次间隔 60 秒。
 - 每批开始前检查三个外网 IPv6 TCP/443 目标，至少两个可达才继续；最多检查三轮。
@@ -32,13 +32,13 @@ IPv4 不参与扫描和池管理。所有新测试目标均从用户配置的自
 
 两个池分别使用独立 SQLite 数据库：
 
-- `/data/quality/ipv60.sqlite3`
-- `/data/quality/ipv6.sqlite3`
+- `/data/quality/lax.sqlite3`
+- `/data/quality/jpn.sqlite3`
 
 永久库按连续 7 个自然日考核，每日都必须有测试记录、零丢包且达到对应延迟门槛：
 
-- `ipv60`：每日平均 TCP 建连时间严格低于 165ms。
-- `ipv6`：每日平均 TCP 建连时间严格低于 80ms。
+- `lax`：每日平均 TCP 建连时间严格低于 165ms。
+- `jpn`：每日平均 TCP 建连时间严格低于 80ms。
 
 自动扫描时，每个目标 IP 的 TCP 成功次数、丢包率和平均 TCP 延迟都会写入每日质量记录；任一次失败都会使当日零丢包条件不成立。未通过考核的永久库记录保留为历史记录，不会直接删除。手动扫描只生成候选结果，不累计七天永久库质量记录；自动扫描周期负责质量记录、永久库考核和刷新当前池。
 
@@ -46,34 +46,34 @@ IPv4 不参与扫描和池管理。所有新测试目标均从用户配置的自
 
 ```text
 /data/
-  ipv60/
-    ipv60.txt
-    result_ipv60.csv
-    pool_state_ipv60.json
-  ipv6/
-    ipv6.txt
-    result_ipv6.csv
-    pool_state_ipv6.json
+  lax/
+    lax.txt
+    result_lax.csv
+    pool_state_lax.json
+  jpn/
+    jpn.txt
+    result_jpn.csv
+    pool_state_jpn.json
   quality/
-    ipv60.sqlite3
-    ipv6.sqlite3
+    lax.sqlite3
+    jpn.sqlite3
     domain_faults.sqlite3  # 旧版故障记录；不参与 TCP 扫描
 ```
 
-首次启动会创建空 CIDR 来源文件。请分别把适用于两个池的 IPv6 CIDR 写入 `/data/ipv60/ipv60.txt` 和 `/data/ipv6/ipv6.txt`。
+首次启动会创建空 CIDR 来源文件。请分别把适用于两个池的 IPv6 CIDR 写入 `/data/lax/lax.txt` 和 `/data/jpn/jpn.txt`。
 
 ## 配置与挂载
 
-IP Pool Manager 不再读取或挂载 XMan 的 `config/settings.yaml`。Compose 保留数据目录 `./data:/data`；本次不修改数据目录内容，也不迁移或清理 SQLite 数据库。
+IP Pool Manager 不再读取或挂载 XMan 的 `config/settings.yaml`。Compose 保留数据目录 `./data:/data`。首次启动时会自动将旧目录、池文件和质量数据库重命名为 `lax` / `jpn`，并把 SQLite 中的 family 标记同步改名；迁移不会覆盖已存在的新文件，遇到同名冲突会保留旧数据并记录警告。升级前请先备份整个 `data/` 目录。
 
 ## API
 
 所有 `/api/v1/` 接口需要 `Authorization: Bearer <IP_POOL_API_TOKEN>`。
 
 - `GET /api/v1/status`
-- `GET /api/v1/ipv60/pool`、`GET /api/v1/ipv6/pool`
+- `GET /api/v1/lax/pool`、`GET /api/v1/jpn/pool`
 - `POST /api/v1/scan-cycle`
-- 两个池均支持 `/{family}/scan`、`refresh`、`scan-refresh`、`result`。
+- 两个池均支持 `/{family}/scan`、`refresh`、`scan-refresh`、`result`。旧 API family 名称仍有兼容映射，但新客户端应使用 `lax` / `jpn`。
 
 ## 升级提示
 

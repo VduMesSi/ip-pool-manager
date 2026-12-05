@@ -7,13 +7,15 @@ from .config import DATA_DIR, API_TOKEN, SCHEDULER_ENABLED
 from .engine import PoolEngine
 from .faults import DomainFaultStore
 from .scheduler import start_scheduler, stop_scheduler, run_full_cycle
+from .migrations import migrate_legacy_data
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+migrate_legacy_data(DATA_DIR)
 domain_faults = DomainFaultStore(DATA_DIR / "quality" / "domain_faults.sqlite3")
 # Keep the historical domain-fault database readable for API compatibility.
 # TCP-only scans no longer create or depend on domain-fault records.
-engines = {family: PoolEngine(family, DATA_DIR, domain_faults) for family in ("ipv60", "ipv6")}
+engines = {family: PoolEngine(family, DATA_DIR, domain_faults) for family in ("lax", "jpn")}
 
 
 @asynccontextmanager
@@ -55,7 +57,7 @@ def health():
         "scheduler_timezone": "Asia/Taipei",
         "scheduler_run_times": ["07:30", "13:30", "19:30"],
         "scan_mode": "TCP/443",
-        "test_hosts": {"ipv60": [], "ipv6": []},
+        "test_hosts": {"lax": [], "jpn": []},
         "settings_error": None,
     }
 
@@ -67,7 +69,7 @@ def status(authorization: str | None = Header(default=None)):
         **{family: engine.status() for family, engine in engines.items()},
         "domain_faults": domain_faults.recent(20),
         "scan_mode": "TCP/443",
-        "test_hosts": {"ipv60": [], "ipv6": []},
+        "test_hosts": {"lax": [], "jpn": []},
         "settings_error": None,
     }
 
@@ -75,6 +77,7 @@ def status(authorization: str | None = Header(default=None)):
 @app.get("/api/v1/{family}/pool")
 def pool(family: str, authorization: str | None = Header(default=None)):
     authorize(authorization)
+    family = {"ipv60": "lax", "ipv6": "jpn"}.get(family, family)
     if family not in engines:
         raise HTTPException(404, "unknown family")
     return engines[family].status()
@@ -83,6 +86,7 @@ def pool(family: str, authorization: str | None = Header(default=None)):
 @app.post("/api/v1/{family}/scan")
 def scan(family: str, authorization: str | None = Header(default=None)):
     authorize(authorization)
+    family = {"ipv60": "lax", "ipv6": "jpn"}.get(family, family)
     if family not in engines:
         raise HTTPException(404, "unknown family")
     result = engines[family].run_scan()
@@ -94,6 +98,7 @@ def scan(family: str, authorization: str | None = Header(default=None)):
 @app.post("/api/v1/{family}/refresh")
 def refresh(family: str, authorization: str | None = Header(default=None)):
     authorize(authorization)
+    family = {"ipv60": "lax", "ipv6": "jpn"}.get(family, family)
     if family not in engines:
         raise HTTPException(404, "unknown family")
     return engines[family].refresh()
@@ -102,6 +107,7 @@ def refresh(family: str, authorization: str | None = Header(default=None)):
 @app.post("/api/v1/{family}/scan-refresh")
 def scan_refresh(family: str, authorization: str | None = Header(default=None)):
     authorize(authorization)
+    family = {"ipv60": "lax", "ipv6": "jpn"}.get(family, family)
     if family not in engines:
         raise HTTPException(404, "unknown family")
     result = engines[family].run_scan()
@@ -124,6 +130,7 @@ async def scan_cycle(authorization: str | None = Header(default=None)):
 def mark_result(family: str, payload: ResultInput,
                 authorization: str | None = Header(default=None)):
     authorize(authorization)
+    family = {"ipv60": "lax", "ipv6": "jpn"}.get(family, family)
     if family not in engines:
         raise HTTPException(404, "unknown family")
     try:
