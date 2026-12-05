@@ -213,7 +213,7 @@ async def run_full_cycle(engines):
                 if i<len(queues[family]): schedule.append((family,queues[family][i]))
         if not schedule: return {"ok":False,"reason":"no_scan_targets"}
         total=sum(len(batch) for _,batch in schedule)
-        log.info("scan cycle started: total=%d ipv60=%d ipv6=%d batches=%d",
+        log.info("scan cycle started: total=%d lax=%d jpn=%d batches=%d",
                  total,len(candidates["lax"]),len(candidates["jpn"]),len(schedule))
         completed=[]
         for index,(family,ips) in enumerate(schedule,1):
