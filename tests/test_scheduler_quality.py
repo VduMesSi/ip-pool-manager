@@ -30,7 +30,7 @@ class SchedulerTCPQualityTests(unittest.TestCase):
             return quality, ip, day
 
     def test_both_pools_record_partial_tcp_loss(self):
-        for family in ("lax", "jpn"):
+        for family in ("lax", "jpn", "fra"):
             with self.subTest(family=family):
                 result = {
                     "ip": "2001:db8::10", "sent": 4, "received": 3,
