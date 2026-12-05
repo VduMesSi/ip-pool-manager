@@ -22,29 +22,29 @@ class PermanentQualityTests(unittest.TestCase):
             day = end_day - timedelta(days=offset)
             self.store.record(ip, family, day, latency, 0.0)
 
-    def test_ipv6_requires_seven_days_below_80ms_and_zero_loss(self):
+    def test_jpn_requires_seven_days_below_80ms_and_zero_loss(self):
         ip = "2001:db8::1"
-        self._record_days(ip, "ipv6", 79.9)
-        self.assertEqual(self.store.active("ipv6"), [(ip, 79.9)])
-        self.assertIn(ip, self.store.known("ipv6"))
+        self._record_days(ip, "jpn", 79.9)
+        self.assertEqual(self.store.active("jpn"), [(ip, 79.9)])
+        self.assertIn(ip, self.store.known("jpn"))
 
-    def test_ipv60_requires_latency_strictly_below_165ms(self):
+    def test_lax_requires_latency_strictly_below_165ms(self):
         passed = "2001:db8::2"
         boundary = "2001:db8::3"
-        self._record_days(passed, "ipv60", 164.9)
-        self._record_days(boundary, "ipv60", 165.0)
-        self.assertEqual(self.store.active("ipv60"), [(passed, 164.9)])
+        self._record_days(passed, "lax", 164.9)
+        self._record_days(boundary, "lax", 165.0)
+        self.assertEqual(self.store.active("lax"), [(passed, 164.9)])
 
     def test_any_daily_loss_retires_but_does_not_delete_permanent_record(self):
         ip = "2001:db8::4"
-        self._record_days(ip, "ipv6", 70.0)
-        self.assertEqual(self.store.active("ipv6"), [(ip, 70.0)])
+        self._record_days(ip, "jpn", 70.0)
+        self.assertEqual(self.store.active("jpn"), [(ip, 70.0)])
 
         # A same-day failed sample must invalidate qualification immediately.
-        self.store.record(ip, "ipv6", self.today, 70.0, 0.01)
+        self.store.record(ip, "jpn", self.today, 70.0, 0.01)
 
-        self.assertEqual(self.store.active("ipv6"), [])
-        self.assertIn(ip, self.store.known("ipv6"))
+        self.assertEqual(self.store.active("jpn"), [])
+        self.assertIn(ip, self.store.known("jpn"))
 
 
 if __name__ == "__main__":
