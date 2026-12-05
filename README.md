@@ -1,9 +1,10 @@
 # NAS IPv6 IP Pool Manager
 
-NAS 端 IPv6 地址池管理服务，维护两个完全隔离的池：
+NAS 端 IPv6 地址池管理服务，维护两个生产池和一个独立备用池：
 
 - `lax`：CF1/CF2 节点使用。
 - `jpn`：G 系列及其他节点使用。
+- `fra`：独立备用池，不参与 XMan 生产 IP 轮换。
 
 IPv4 不参与扫描和池管理。所有新测试目标均从用户配置的自有 IPv6 CIDR 中随机抽样；不会从 Cloudflare 官方网段生成地址，也不会把历史优质 IP 按比例混入扫描目标。当前池、永久库和 burn 地址会从当轮随机抽样中排除。
 
@@ -22,7 +23,10 @@ IPv4 不参与扫描和池管理。所有新测试目标均从用户配置的自
 - 每轮最多测试 3000 个地址，两个池各最多 1500 个；一个池来源不足时，另一个池可补足总量。
 - 每批最多 300 个地址，两个池交替执行。
 - 并发数 20，每个 IP 测试 4 次，Compose 默认超时 3 秒（可配置）。
-- 候选平均 TCP 延迟门槛：`lax` 不高于 185ms；`jpn` 不高于 120ms。
+- 候选平均 TCP 延迟门槛：`lax` 不高于 185ms；`jpn` 不高于 120ms；`fra` 不高于 200ms。
+- 自动周期按每一轮 `lax → jpn → fra` 的顺序交错执行；FRA 每轮抽样配额与单个生产池相同（默认 1500），但不计入生产池 3000 个目标的总配额。
+- 每批仍为 300 个目标，三个池共用相同并发、测试次数、超时和 60 秒批次间隔。
+- FRA 的 CIDR、扫描 CSV、池状态和质量数据库独立；FRA 来源、扫描或刷新异常会被单独记录，不应中断 LAX/JPN 生产池。
 - 丢包率必须为 0%，才可进入当轮候选 CSV。
 - 批次间隔 60 秒。
 - 每批开始前检查三个外网 IPv6 TCP/443 目标，至少两个可达才继续；最多检查三轮。
@@ -39,6 +43,7 @@ IPv4 不参与扫描和池管理。所有新测试目标均从用户配置的自
 
 - `lax`：每日平均 TCP 建连时间严格低于 165ms。
 - `jpn`：每日平均 TCP 建连时间严格低于 80ms。
+- `fra`：每日平均 TCP 建连时间严格低于 185ms。
 
 自动扫描时，每个目标 IP 的 TCP 成功次数、丢包率和平均 TCP 延迟都会写入每日质量记录；任一次失败都会使当日零丢包条件不成立。未通过考核的永久库记录保留为历史记录，不会直接删除。手动扫描只生成候选结果，不累计七天永久库质量记录；自动扫描周期负责质量记录、永久库考核和刷新当前池。
 
@@ -46,6 +51,10 @@ IPv4 不参与扫描和池管理。所有新测试目标均从用户配置的自
 
 ```text
 /data/
+  fra/
+    fra.txt
+    result_fra.csv
+    pool_state_fra.json
   lax/
     lax.txt
     result_lax.csv
@@ -55,12 +64,13 @@ IPv4 不参与扫描和池管理。所有新测试目标均从用户配置的自
     result_jpn.csv
     pool_state_jpn.json
   quality/
+    fra.sqlite3
     lax.sqlite3
     jpn.sqlite3
     domain_faults.sqlite3  # 旧版故障记录；不参与 TCP 扫描
 ```
 
-首次启动会创建空 CIDR 来源文件。请分别把适用于两个池的 IPv6 CIDR 写入 `/data/lax/lax.txt` 和 `/data/jpn/jpn.txt`。
+首次启动会创建空 CIDR 来源文件。请分别把适用于三个池的 IPv6 CIDR 写入 `/data/lax/lax.txt`、`/data/jpn/jpn.txt` 和 `/data/fra/fra.txt`。FRA 池沿用当前池容量规则：最多 30 个、最低保有 12 个、每次补充 5 个。
 
 ## 配置与挂载
 
@@ -71,9 +81,9 @@ IP Pool Manager 不再读取或挂载 XMan 的 `config/settings.yaml`。Compose 
 所有 `/api/v1/` 接口需要 `Authorization: Bearer <IP_POOL_API_TOKEN>`。
 
 - `GET /api/v1/status`
-- `GET /api/v1/lax/pool`、`GET /api/v1/jpn/pool`
+- `GET /api/v1/lax/pool`、`GET /api/v1/jpn/pool`、`GET /api/v1/fra/pool`（FRA 为独立备用池）
 - `POST /api/v1/scan-cycle`
-- 两个池均支持 `/{family}/scan`、`refresh`、`scan-refresh`、`result`。旧 API family 名称仍有兼容映射，但新客户端应使用 `lax` / `jpn`。
+- 三个池均支持 `/{family}/scan`、`refresh`、`scan-refresh`、`result`。FRA 仅作为备用池接口，不加入生产轮换；旧 API family 名称仍有兼容映射。
 
 ## 升级提示
 

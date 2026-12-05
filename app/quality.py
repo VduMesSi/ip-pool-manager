@@ -64,7 +64,9 @@ class QualityStore:
             row=by_day.get(key)
             if not row or row["samples"] < 1:
                 eligible=False; break
-            latency_limit = 165 if family == "lax" else 80
+            latency_limit = {"lax": 165, "jpn": 80, "fra": 185}.get(family)
+            if latency_limit is None:
+                raise ValueError(f"unknown quality family: {family}")
             if row["latency_sum"]/row["samples"] >= latency_limit or row["max_loss"] > 0:
                 eligible=False; break
         existing=db.execute("SELECT first_qualified_at FROM permanent_ips WHERE ip=? AND family=?",(ip,family)).fetchone()
