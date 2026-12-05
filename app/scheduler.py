@@ -17,7 +17,7 @@ TZ=ZoneInfo("Asia/Taipei")
 RUN_TIMES=((7,30),(13,30),(19,30))
 TOTAL_TARGET=3000
 BATCH_SIZE=300
-MAX_LATENCY={"ipv60":185,"ipv6":120}
+MAX_LATENCY={"lax":185,"jpn":120}
 BATCH_PAUSE_SECONDS=60
 CYCLE_LOCK=asyncio.Lock()
 
@@ -193,12 +193,12 @@ async def run_full_cycle(engines):
     async with CYCLE_LOCK:
         started=time.monotonic()
         qualities={f:QualityStore(DATA_DIR/"quality"/f"{f}.sqlite3")
-                   for f in ("ipv60","ipv6")}
+                   for f in ("lax","jpn")}
         day=datetime.now(TZ).date()
         candidates={f:_source_candidates(engines[f],qualities[f],TOTAL_TARGET//2)
-                    for f in ("ipv60","ipv6")}
+                    for f in ("lax","jpn")}
         # Reallocate a shortfall to the other family while keeping the combined cap.
-        for family in ("ipv60","ipv6"):
+        for family in ("lax","jpn"):
             if sum(map(len,candidates.values()))>=TOTAL_TARGET: break
             need=TOTAL_TARGET-sum(map(len,candidates.values()))
             more=_source_candidates(engines[family],qualities[family],len(candidates[family])+need)
@@ -208,13 +208,13 @@ async def run_full_cycle(engines):
                 len(v) for k,v in candidates.items() if k!=family)]
         queues={f:[v[i:i+BATCH_SIZE] for i in range(0,len(v),BATCH_SIZE)] for f,v in candidates.items()}
         schedule=[]
-        for i in range(max(len(queues["ipv60"]),len(queues["ipv6"]))):
-            for family in ("ipv60","ipv6"):
+        for i in range(max(len(queues["lax"]),len(queues["jpn"]))):
+            for family in ("lax","jpn"):
                 if i<len(queues[family]): schedule.append((family,queues[family][i]))
         if not schedule: return {"ok":False,"reason":"no_scan_targets"}
         total=sum(len(batch) for _,batch in schedule)
         log.info("scan cycle started: total=%d ipv60=%d ipv6=%d batches=%d",
-                 total,len(candidates["ipv60"]),len(candidates["ipv6"]),len(schedule))
+                 total,len(candidates["lax"]),len(candidates["jpn"]),len(schedule))
         completed=[]
         for index,(family,ips) in enumerate(schedule,1):
             if not _internet_ok():
@@ -237,7 +237,7 @@ async def run_full_cycle(engines):
                 }
             completed.append({"family":family,"targets":len(ips),"results":count})
             if index<len(schedule): await asyncio.sleep(BATCH_PAUSE_SECONDS)
-        for family in ("ipv60","ipv6"):
+        for family in ("lax","jpn"):
             _append_permanent_candidates(engines[family],qualities[family])
             refreshed=await asyncio.to_thread(engines[family].refresh)
             log.info("%s post-cycle refresh: %s",family,refreshed)
