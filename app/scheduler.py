@@ -17,7 +17,7 @@ TZ=ZoneInfo("Asia/Taipei")
 RUN_TIMES=((7,30),(13,30),(19,30))
 TOTAL_TARGET=3000
 BATCH_SIZE=300
-MAX_LATENCY={"lax":185,"jpn":120}
+MAX_LATENCY={"lax":185,"jpn":120,"fra":200}
 BATCH_PAUSE_SECONDS=60
 CYCLE_LOCK=asyncio.Lock()
 
@@ -188,62 +188,79 @@ def _append_permanent_candidates(engine,quality):
     rows=(row for _,(_,_,row) in sorted(existing.items(),key=lambda x:x[1][0]))
     _write_csv_atomic(engine.result,header,rows)
 
-async def run_full_cycle(engines):
+async def run_full_cycle(engines, fra_engine=None):
     if CYCLE_LOCK.locked(): return {"ok":False,"reason":"cycle_already_running"}
     async with CYCLE_LOCK:
         started=time.monotonic()
-        qualities={f:QualityStore(DATA_DIR/"quality"/f"{f}.sqlite3")
-                   for f in ("lax","jpn")}
+        families=("lax","jpn")
+        qualities={f:QualityStore(DATA_DIR/"quality"/f"{f}.sqlite3") for f in families}
+        if fra_engine is not None:
+            qualities["fra"]=QualityStore(DATA_DIR/"quality"/"fra.sqlite3")
         day=datetime.now(TZ).date()
-        candidates={f:_source_candidates(engines[f],qualities[f],TOTAL_TARGET//2)
-                    for f in ("lax","jpn")}
-        # Reallocate a shortfall to the other family while keeping the combined cap.
-        for family in ("lax","jpn"):
+        candidates={f:_source_candidates(engines[f],qualities[f],TOTAL_TARGET//2) for f in families}
+        # Reallocate shortages only between the two production pools.
+        for family in families:
             if sum(map(len,candidates.values()))>=TOTAL_TARGET: break
             need=TOTAL_TARGET-sum(map(len,candidates.values()))
             more=_source_candidates(engines[family],qualities[family],len(candidates[family])+need)
             seen=set(candidates[family])
             candidates[family].extend(ip for ip in more if ip not in seen)
-            candidates[family]=candidates[family][:TOTAL_TARGET-sum(
-                len(v) for k,v in candidates.items() if k!=family)]
+            candidates[family]=candidates[family][:TOTAL_TARGET-sum(len(v) for k,v in candidates.items() if k!=family)]
+        if fra_engine is not None:
+            # FRA receives the same per-pool sample quota, outside the production 3000-target budget.
+            candidates["fra"]=_source_candidates(fra_engine,qualities["fra"],TOTAL_TARGET//2)
         queues={f:[v[i:i+BATCH_SIZE] for i in range(0,len(v),BATCH_SIZE)] for f,v in candidates.items()}
+        engines_all={**engines}
+        if fra_engine is not None: engines_all["fra"]=fra_engine
+        order=("lax","jpn","fra") if fra_engine is not None else families
+        rounds=max((len(queues.get(f,[])) for f in order),default=0)
         schedule=[]
-        for i in range(max(len(queues["lax"]),len(queues["jpn"]))):
-            for family in ("lax","jpn"):
-                if i<len(queues[family]): schedule.append((family,queues[family][i]))
+        for i in range(rounds):
+            for family in order:
+                if i<len(queues.get(family,[])): schedule.append((family,queues[family][i]))
         if not schedule: return {"ok":False,"reason":"no_scan_targets"}
-        total=sum(len(batch) for _,batch in schedule)
-        log.info("scan cycle started: total=%d lax=%d jpn=%d batches=%d",
-                 total,len(candidates["lax"]),len(candidates["jpn"]),len(schedule))
+        production_targets=sum(len(candidates[f]) for f in families)
+        production_batches=sum(len(queues[f]) for f in families)
+        log.info("scan cycle started: production_targets=%d lax=%d jpn=%d fra_standby=%d batches=%d",
+                 production_targets,len(candidates["lax"]),len(candidates["jpn"]),
+                 len(candidates.get("fra",[])),len(schedule))
         completed=[]
+        fra_errors=[]
         for index,(family,ips) in enumerate(schedule,1):
             if not _internet_ok():
                 log.error("cycle aborted before batch %d: WAN check failed",index)
-                return {"ok":False,"reason":"outbound_connectivity_lost","completed_batches":completed}
+                return {"ok":False,"reason":"outbound_connectivity_lost","completed_batches":completed,
+                        "fra_standby":{"targets":len(candidates.get("fra",[])),"errors":fra_errors}}
             try:
-                count=await asyncio.to_thread(_run_batch,engines[family],ips,index,qualities[family],day)
+                count=await asyncio.to_thread(_run_batch,engines_all[family],ips,index,qualities[family],day)
             except Exception as exc:
-                log.exception(
-                    "cycle stopped: %s batch %d failed; completed_batches=%d",
-                    family,index,len(completed),
-                )
-                return {
-                    "ok":False,
-                    "reason":"batch_failed",
-                    "family":family,
-                    "failed_batch":index,
-                    "detail":str(exc),
-                    "completed_batches":completed,
-                }
-            completed.append({"family":family,"targets":len(ips),"results":count})
+                log.exception("%s batch %d failed",family,index)
+                if family=="fra":
+                    fra_errors.append({"batch":index,"detail":str(exc)})
+                    completed.append({"family":"fra","targets":len(ips),"results":0,"ok":False})
+                    if index<len(schedule): await asyncio.sleep(BATCH_PAUSE_SECONDS)
+                    continue
+                return {"ok":False,"reason":"batch_failed","family":family,
+                        "failed_batch":index,"detail":str(exc),"completed_batches":completed,
+                        "fra_standby":{"targets":len(candidates.get("fra",[])),"errors":fra_errors}}
+            completed.append({"family":family,"targets":len(ips),"results":count,"ok":True})
             if index<len(schedule): await asyncio.sleep(BATCH_PAUSE_SECONDS)
-        for family in ("lax","jpn"):
+        for family in families:
             _append_permanent_candidates(engines[family],qualities[family])
             refreshed=await asyncio.to_thread(engines[family].refresh)
             log.info("%s post-cycle refresh: %s",family,refreshed)
-        return {"ok":True,"batches":completed,"total_targets":total,
+        fra_status={"targets":len(candidates.get("fra",[])),"batches":len(queues.get("fra",[])),
+                    "errors":fra_errors,"pool":None}
+        if fra_engine is not None:
+            try:
+                _append_permanent_candidates(fra_engine,qualities["fra"])
+                fra_status["pool"]=await asyncio.to_thread(fra_engine.refresh)
+            except Exception as exc:
+                log.exception("FRA standby post-cycle refresh failed")
+                fra_errors.append({"stage":"refresh","detail":str(exc)})
+        return {"ok":True,"batches":completed,"total_targets":production_targets,
+                "production_batches":production_batches,"fra_standby":fra_status,
                 "duration_seconds":round(time.monotonic()-started,1)}
-
 def _next_run(now):
     for hour,minute in RUN_TIMES:
         candidate=now.replace(hour=hour,minute=minute,second=0,microsecond=0)
@@ -251,16 +268,16 @@ def _next_run(now):
     tomorrow=now+timedelta(days=1); hour,minute=RUN_TIMES[0]
     return tomorrow.replace(hour=hour,minute=minute,second=0,microsecond=0)
 
-async def _scheduler_loop(engines):
+async def _scheduler_loop(engines, fra_engine=None):
     while True:
         now=datetime.now(TZ); nxt=_next_run(now)
         log.info("next scan cycle at %s Asia/Taipei",nxt.isoformat(timespec="minutes"))
         await asyncio.sleep(max(1,(nxt-now).total_seconds()))
-        try: await run_full_cycle(engines)
+        try: await run_full_cycle(engines,fra_engine)
         except Exception: log.exception("scheduled scan cycle failed; scheduler remains active")
 
-def start_scheduler(engines):
-    return [asyncio.create_task(_scheduler_loop(engines),name="ip-pool-batched-scheduler")]
+def start_scheduler(engines, fra_engine=None):
+    return [asyncio.create_task(_scheduler_loop(engines,fra_engine),name="ip-pool-batched-scheduler")]
 
 async def stop_scheduler(tasks):
     for task in tasks: task.cancel()
