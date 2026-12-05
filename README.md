@@ -46,11 +46,11 @@ IPv4 不参与扫描和池管理。所有新测试目标均从用户配置的自
 
 ```text
 /data/
-  ipv60/
+  lax/
     lax.txt
     result_lax.csv
     pool_state_lax.json
-  ipv6/
+  jpn/
     jpn.txt
     result_jpn.csv
     pool_state_jpn.json
@@ -60,7 +60,7 @@ IPv4 不参与扫描和池管理。所有新测试目标均从用户配置的自
     domain_faults.sqlite3  # 旧版故障记录；不参与 TCP 扫描
 ```
 
-首次启动会创建空 CIDR 来源文件。请分别把适用于两个池的 IPv6 CIDR 写入 `/data/ipv60/lax.txt` 和 `/data/ipv6/jpn.txt`。
+首次启动会创建空 CIDR 来源文件。请分别把适用于两个池的 IPv6 CIDR 写入 `/data/lax/lax.txt` 和 `/data/jpn/jpn.txt`。
 
 ## 配置与挂载
 
@@ -71,7 +71,7 @@ IP Pool Manager 不再读取或挂载 XMan 的 `config/settings.yaml`。Compose 
 所有 `/api/v1/` 接口需要 `Authorization: Bearer <IP_POOL_API_TOKEN>`。
 
 - `GET /api/v1/status`
-- `GET /api/v1/ipv60/pool`、`GET /api/v1/ipv6/pool`
+- `GET /api/v1/lax/pool`、`GET /api/v1/jpn/pool`
 - `POST /api/v1/scan-cycle`
 - 两个池均支持 `/{family}/scan`、`refresh`、`scan-refresh`、`result`。
 
