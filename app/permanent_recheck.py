@@ -84,6 +84,7 @@ def _run_permanent_recheck():
     day = datetime.now(TZ).date()
     if not _internet_ok():
         raise ConnectivityUnavailable("WAN preflight failed; no quality records written")
+    log.info("WAN preflight passed; continuing all family rechecks without repeated WAN probes")
 
     family_results = {}
     for family in FAMILY_ORDER:
