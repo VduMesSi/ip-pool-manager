@@ -40,7 +40,7 @@ def _test_ip(ip, attempts, timeout, latency_limit):
     received = len(good)
     loss = (attempts - received) * 100.0 / attempts
     first_failure = next((item for item in samples if not item["ok"]), None)
-    qualified = received == attempts and latency is not None and latency <= latency_limit
+    qualified = received == attempts and latency is not None and latency < latency_limit
     return {
         "ip": ip, "host": "", "hosts_tried": [],
         "sent": attempts, "received": received, "loss": loss,
