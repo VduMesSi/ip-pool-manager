@@ -136,6 +136,59 @@ class PermanentRecheckSafetyTests(unittest.TestCase):
                 permanent_recheck._run_permanent_recheck()
         self.assertEqual(self._daily_rows(), 0)
 
+    def test_individual_ip_failure_is_recorded_when_wan_is_healthy(self):
+        scan_result = [{
+            "ip": self.ip, "latency": None, "loss": 100.0, "qualified": False,
+        }]
+        with patch.object(permanent_recheck, "DATA_DIR", self.root.parent), \
+             patch.object(permanent_recheck, "_internet_ok", side_effect=[True, True]), \
+             patch.object(permanent_recheck, "scan_batch", return_value=scan_result):
+            result = permanent_recheck._run_permanent_recheck()
+        self.assertTrue(result["ok"])
+        with sqlite3.connect(self.root / "lax.sqlite3") as db:
+            row = db.execute(
+                "SELECT latency_sum, samples, max_loss FROM ip_daily_quality "
+                "WHERE ip=? AND family='lax'",
+                (self.ip,),
+            ).fetchone()
+        self.assertEqual(row[0], permanent_recheck.QUALIFICATION_LATENCY["lax"] + 1.0)
+        self.assertEqual(row[1], 1)
+        self.assertEqual(row[2], 100.0)
+
+    def test_failed_family_is_skipped_while_later_family_continues(self):
+        jpn_ip = "2606:4700:4700::7777"
+        jpn_store = QualityStore(self.root / "jpn.sqlite3")
+        with jpn_store._connect() as db:
+            db.execute(
+                "INSERT INTO permanent_ips(ip,family,first_qualified_at,last_qualified_day,status) "
+                "VALUES(?,?,?,?,?)",
+                (jpn_ip, "jpn", "2026-01-01", "2026-01-07", "active"),
+            )
+
+        def scan_side_effect(ips, *args):
+            if ips == [self.ip]:
+                raise RuntimeError("simulated lax scan failure")
+            return [{"ip": jpn_ip, "latency": 40, "loss": 0, "qualified": True}]
+
+        with patch.object(permanent_recheck, "DATA_DIR", self.root.parent), \
+             patch.object(permanent_recheck, "_internet_ok", side_effect=[True, True, True]), \
+             patch.object(permanent_recheck, "scan_batch", side_effect=scan_side_effect):
+            result = permanent_recheck._run_permanent_recheck()
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["failed_families"], ["lax"])
+        with sqlite3.connect(self.root / "jpn.sqlite3") as db:
+            count = db.execute("SELECT COUNT(*) FROM ip_daily_quality").fetchone()[0]
+        self.assertEqual(count, 1)
+
+    def test_incomplete_scan_result_is_not_recorded(self):
+        with patch.object(permanent_recheck, "DATA_DIR", self.root.parent), \
+             patch.object(permanent_recheck, "_internet_ok", side_effect=[True, True, True]), \
+             patch.object(permanent_recheck, "scan_batch", return_value=[]):
+            result = permanent_recheck._run_permanent_recheck()
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["failed_families"], ["lax"])
+        self.assertEqual(self._daily_rows(), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
