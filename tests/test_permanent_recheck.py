@@ -151,13 +151,14 @@ class PermanentRecheckSafetyTests(unittest.TestCase):
                 "VALUES(?,?,?,?,?)",
                 (jpn_ip, "jpn", "2026-01-01", "2026-01-07", "active"),
             )
-        scan_result = [
-            {"ip": self.ip, "latency": 100, "loss": 0, "qualified": True},
-            {"ip": jpn_ip, "latency": 40, "loss": 0, "qualified": True},
-        ]
+        def scan_side_effect(ips, *args):
+            ip = ips[0]
+            latency = 100 if ip == self.ip else 40
+            return [{"ip": ip, "latency": latency, "loss": 0, "qualified": True}]
+
         with patch.object(permanent_recheck, "DATA_DIR", self.root.parent), \\
              patch.object(permanent_recheck, "_internet_ok", return_value=True) as wan_guard, \\
-             patch.object(permanent_recheck, "scan_batch", return_value=scan_result):
+             patch.object(permanent_recheck, "scan_batch", side_effect=scan_side_effect):
             result = permanent_recheck._run_permanent_recheck()
         self.assertTrue(result["ok"])
         wan_guard.assert_called_once_with()
