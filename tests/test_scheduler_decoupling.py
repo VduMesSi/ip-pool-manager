@@ -1,13 +1,22 @@
-import asyncio
 import unittest
 from unittest.mock import patch
 
-from app import main
+from app.faults import DomainFaultStore
+from app.engine import PoolEngine
+from app.migrations import migrate_legacy_data
+
+# Importing the FastAPI module normally initializes persistent stores under
+# DATA_DIR. Stub those constructors so this unit test never touches /data.
+with patch.object(DomainFaultStore, "__init__", return_value=None), \
+     patch.object(PoolEngine, "__init__", return_value=None), \
+     patch("app.migrations.migrate_legacy_data"):
+    from app import main
 
 
 class SchedulerDecouplingTests(unittest.IsolatedAsyncioTestCase):
     async def _started_tasks(self, random_enabled, recheck_enabled):
         started = []
+
         async def stop(tasks):
             return None
 
