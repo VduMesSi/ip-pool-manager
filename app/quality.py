@@ -64,7 +64,7 @@ class QualityStore:
             row=by_day.get(key)
             if not row or row["samples"] < 1:
                 eligible=False; break
-            latency_limit = {"lax": 165, "jpn": 80, "fra": 185}.get(family)
+            latency_limit = {"lax": 165, "jpn": 50, "fra": 185}.get(family)
             if latency_limit is None:
                 raise ValueError(f"unknown quality family: {family}")
             if row["latency_sum"]/row["samples"] >= latency_limit or row["max_loss"] > 0:
