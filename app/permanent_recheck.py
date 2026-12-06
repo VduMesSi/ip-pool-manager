@@ -107,22 +107,11 @@ def _run_permanent_recheck():
                 )
         except Exception:
             log.exception("%s permanent recheck scan failed; no results recorded", family)
-            if not _internet_ok():
-                raise ConnectivityUnavailable(
-                    f"WAN lost during {family} scan; remaining families skipped"
-                )
             family_results[family] = {
                 "targets": len(ips), "recorded": 0, "ok": False,
                 "reason": "scan_failed",
             }
             continue
-
-        # Discard this family's results if external connectivity disappeared
-        # during the batch. Uncompleted/unreliable runs must not poison history.
-        if not _internet_ok():
-            raise ConnectivityUnavailable(
-                f"WAN postflight failed after {family} scan; its results were discarded"
-            )
 
         # Commit this family's observations as one SQLite transaction. If any
         # write/qualification step fails, none of the family batch is persisted.
