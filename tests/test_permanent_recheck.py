@@ -8,6 +8,23 @@ from unittest.mock import patch
 
 from app.quality import QualityStore
 from app import permanent_recheck
+from app import scanner
+
+
+class ScannerLatencyBoundaryTests(unittest.TestCase):
+    def test_latency_equal_to_limit_is_not_qualified(self):
+        sample = {"ok": True, "tcp_ms": 165.0, "stage": "tcp"}
+        with patch.object(scanner, "_test_once", return_value=sample):
+            result = scanner._test_ip("2606:4700:4700::1", 4, 1.0, 165.0)
+        self.assertEqual(result["latency"], 165.0)
+        self.assertFalse(result["qualified"])
+
+    def test_latency_below_limit_is_qualified(self):
+        sample = {"ok": True, "tcp_ms": 164.99, "stage": "tcp"}
+        with patch.object(scanner, "_test_once", return_value=sample):
+            result = scanner._test_ip("2606:4700:4700::1", 4, 1.0, 165.0)
+        self.assertEqual(result["latency"], 164.99)
+        self.assertTrue(result["qualified"])
 
 
 class QualityQualificationTests(unittest.TestCase):
