@@ -116,15 +116,18 @@ def _run_permanent_recheck():
                 f"WAN postflight failed after {family} scan; its results were discarded"
             )
 
-        recorded = 0
+        # Commit this family's observations as one SQLite transaction. If any
+        # write/qualification step fails, none of the family batch is persisted.
+        records = []
         for item in results:
             latency = item.get("latency")
             if latency is None:
                 latency = latency_limit + 1.0
-            stores[family].record(
+            records.append((
                 item["ip"], family, day, latency, item.get("loss", 100.0),
-            )
-            recorded += 1
+            ))
+        stores[family].record_many(records)
+        recorded = len(records)
 
         passed = sum(1 for item in results if item.get("qualified"))
         family_results[family] = {
