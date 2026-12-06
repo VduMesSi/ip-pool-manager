@@ -34,10 +34,18 @@ def _internet_ok():
             )
             if not addresses:
                 raise OSError("no IPv6 address returned")
-            family, socktype, proto, _, sockaddr = addresses[0]
-            with socket.socket(family, socktype, proto) as conn:
-                conn.settimeout(2.0)
-                conn.connect(sockaddr)
+            last_error = None
+            for family, socktype, proto, _, sockaddr in addresses:
+                try:
+                    with socket.socket(family, socktype, proto) as conn:
+                        conn.settimeout(2.0)
+                        conn.connect(sockaddr)
+                    last_error = None
+                    break
+                except OSError as exc:
+                    last_error = exc
+            if last_error is not None:
+                raise last_error
             successes += 1
             log.info(
                 "WAN guard: %s:443 reachable (%.2fs)",
