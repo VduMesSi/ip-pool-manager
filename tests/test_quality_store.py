@@ -37,11 +37,11 @@ class PermanentQualityTests(unittest.TestCase):
 
     def test_any_daily_loss_retires_but_does_not_delete_permanent_record(self):
         ip = "2001:db8::4"
-        self._record_days(ip, "jpn", 70.0)
+        self._record_days(ip, "jpn", 40.0)
         self.assertEqual(self.store.active("jpn"), [(ip, 70.0)])
 
         # A same-day failed sample must invalidate qualification immediately.
-        self.store.record(ip, "jpn", self.today, 70.0, 0.01)
+        self.store.record(ip, "jpn", self.today, 40.0, 0.01)
 
         self.assertEqual(self.store.active("jpn"), [])
         self.assertIn(ip, self.store.known("jpn"))
