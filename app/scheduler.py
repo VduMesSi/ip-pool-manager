@@ -17,7 +17,7 @@ TZ=ZoneInfo("Asia/Taipei")
 RUN_TIMES=((7,30),(13,30),(19,30))
 TOTAL_TARGET=3000
 BATCH_SIZE=300
-MAX_LATENCY={"lax":185,"jpn":120,"fra":200}
+MAX_LATENCY={"lax":185,"jpn":80,"fra":200}
 BATCH_PAUSE_SECONDS=60
 CYCLE_LOCK=asyncio.Lock()
 
