@@ -17,4 +17,8 @@ COOLDOWN_MIN = int(os.getenv("COOLDOWN_MIN", str(6 * 3600)))
 COOLDOWN_MAX = int(os.getenv("COOLDOWN_MAX", str(24 * 3600)))
 BURN_SECONDS = int(os.getenv("BURN_SECONDS", str(3 * 86400)))
 
+# Independent switches: disabling random scans must not disable permanent-IP rechecks.
 SCHEDULER_ENABLED = os.getenv("SCHEDULER_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
+PERMANENT_RECHECK_ENABLED = os.getenv(
+    "PERMANENT_RECHECK_ENABLED", "true"
+).strip().lower() in ("1", "true", "yes", "on")

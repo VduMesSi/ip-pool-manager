@@ -35,20 +35,32 @@ class QualityStore:
         db.row_factory=sqlite3.Row
         return db
     def record(self, ip, family, day, latency, loss=0.0):
-        parsed=ipaddress.ip_address(ip)
-        if (family.startswith("ipv4")) != (parsed.version == 4):
+        self.record_many([(ip, family, day, latency, loss)])
+
+    def record_many(self, records):
+        """Atomically append a batch of samples and update qualification states."""
+        prepared = []
+        for ip, family, day, latency, loss in records:
+            parsed = ipaddress.ip_address(ip)
+            if (family.startswith("ipv4")) != (parsed.version == 4):
+                continue
+            day = day.isoformat() if hasattr(day, "isoformat") else str(day)
+            prepared.append((str(parsed), family, day, float(latency), float(loss)))
+
+        if not prepared:
             return
-        day=day.isoformat() if hasattr(day, "isoformat") else str(day)
+
         with self.lock, self._connect() as db:
-            db.execute("""
-              INSERT INTO ip_daily_quality(ip,family,day,latency_sum,samples,max_loss)
-              VALUES(?,?,?,?,1,?)
-              ON CONFLICT(ip,family,day) DO UPDATE SET
-                latency_sum=latency_sum+excluded.latency_sum,
-                samples=samples+1,
-                max_loss=MAX(max_loss,excluded.max_loss)
-            """,(str(parsed),family,day,float(latency),float(loss)))
-            self._qualify(db,str(parsed),family,day)
+            for ip, family, day, latency, loss in prepared:
+                db.execute("""
+                  INSERT INTO ip_daily_quality(ip,family,day,latency_sum,samples,max_loss)
+                  VALUES(?,?,?,?,1,?)
+                  ON CONFLICT(ip,family,day) DO UPDATE SET
+                    latency_sum=latency_sum+excluded.latency_sum,
+                    samples=samples+1,
+                    max_loss=MAX(max_loss,excluded.max_loss)
+                """, (ip, family, day, latency, loss))
+                self._qualify(db, ip, family, day)
     def _qualify(self, db, ip, family, day):
         end=date.fromisoformat(day)
         start=end-timedelta(days=6)
