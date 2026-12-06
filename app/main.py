@@ -7,6 +7,7 @@ from .config import DATA_DIR, API_TOKEN, SCHEDULER_ENABLED
 from .engine import PoolEngine
 from .faults import DomainFaultStore
 from .scheduler import start_scheduler, stop_scheduler, run_full_cycle
+from .permanent_recheck import start_permanent_recheck_scheduler
 from .migrations import migrate_legacy_data
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
@@ -23,8 +24,16 @@ fra_engine = PoolEngine("fra", DATA_DIR, domain_faults)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     tasks = start_scheduler(engines, fra_engine) if SCHEDULER_ENABLED else []
+    if SCHEDULER_ENABLED:
+        # Independent task and module: permanent-library checks never enter
+        # the random candidate scan cycle or its engine refresh/rotation flow.
+        tasks.append(start_permanent_recheck_scheduler())
     logging.getLogger("ip-pool.scheduler").info(
-        "automatic scheduler %s; timezone=Asia/Taipei; allowed run times=07:30,13:30,19:30",
+        "random scan scheduler %s; timezone=Asia/Taipei; allowed run times=07:30,13:30,19:30",
+        "enabled" if SCHEDULER_ENABLED else "disabled",
+    )
+    logging.getLogger("ip-pool.permanent-recheck").info(
+        "permanent recheck scheduler %s; timezone=Asia/Taipei; allowed run times=10:00,19:00; max_records=100",
         "enabled" if SCHEDULER_ENABLED else "disabled",
     )
     try:
@@ -65,6 +74,9 @@ def health():
         "scheduler_enabled": SCHEDULER_ENABLED,
         "scheduler_timezone": "Asia/Taipei",
         "scheduler_run_times": ["07:30", "13:30", "19:30"],
+        "permanent_recheck_enabled": SCHEDULER_ENABLED,
+        "permanent_recheck_run_times": ["10:00", "19:00"],
+        "permanent_recheck_max_records": 100,
         "scan_mode": "TCP/443",
         "test_hosts": {"lax": [], "jpn": []},
         "settings_error": None,
