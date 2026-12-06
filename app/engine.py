@@ -220,7 +220,7 @@ class PoolEngine:
         if batch and want > 0:
             checks = scan_batch(
                 [ip for ip, _ in batch], TCP_ATTEMPTS, TCP_CONCURRENCY, TCP_TIMEOUT,
-                {"lax": 185, "jpn": 120, "fra": 200}[self.family],
+                {"lax": 185, "jpn": 80, "fra": 200}[self.family],
             )
             passed = {item["ip"] for item in checks if item.get("qualified")}
             for ip, lat in batch:
