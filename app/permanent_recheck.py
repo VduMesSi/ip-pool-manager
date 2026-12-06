@@ -136,10 +136,15 @@ def _run_permanent_recheck():
             family, len(ips), passed, len(results) - passed,
         )
 
+    failed_families = [
+        family for family, result in family_results.items()
+        if result.get("ok") is False
+    ]
     summary = {
-        "ok": True,
+        "ok": not failed_families,
         "total": total,
         "families": family_results,
+        "failed_families": failed_families,
         "duration_seconds": round(time.monotonic() - started, 1),
     }
     log.info("permanent recheck cycle completed: %s", summary)
