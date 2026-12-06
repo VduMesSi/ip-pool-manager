@@ -22,10 +22,10 @@ class PermanentQualityTests(unittest.TestCase):
             day = end_day - timedelta(days=offset)
             self.store.record(ip, family, day, latency, 0.0)
 
-    def test_jpn_requires_seven_days_below_80ms_and_zero_loss(self):
+    def test_jpn_requires_seven_days_below_50ms_and_zero_loss(self):
         ip = "2001:db8::1"
-        self._record_days(ip, "jpn", 79.9)
-        self.assertEqual(self.store.active("jpn"), [(ip, 79.9)])
+        self._record_days(ip, "jpn", 49.9)
+        self.assertEqual(self.store.active("jpn"), [(ip, 49.9)])
         self.assertIn(ip, self.store.known("jpn"))
 
     def test_lax_requires_latency_strictly_below_165ms(self):
