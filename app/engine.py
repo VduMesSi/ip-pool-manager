@@ -148,7 +148,7 @@ class PoolEngine:
                 previous = cumulative_ends[idx - 1] if idx else 0
                 sampled.append(str(ipaddress.IPv6Address(ranges[idx][0] + offset - previous)))
             sampled = list(dict.fromkeys(sampled))
-            latency_limit = {"lax": 185, "jpn": 120, "fra": 200}[self.family]
+            latency_limit = {"lax": 185, "jpn": 80, "fra": 200}[self.family]
             results = scan_batch(
                 sampled, TCP_ATTEMPTS, TCP_CONCURRENCY, TCP_TIMEOUT, latency_limit,
             )
