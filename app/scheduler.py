@@ -15,9 +15,11 @@ from .scanner import scan_batch, CSV_HEADER
 log=logging.getLogger("ip-pool.scheduler")
 TZ=ZoneInfo("Asia/Taipei")
 RUN_TIMES=((7,30),(13,30),(19,30))
-TOTAL_TARGET=3000
-BATCH_SIZE=300
+TARGETS={"lax":3000,"jpn":1500,"fra":3000}
+BATCH_SIZES={"lax":150,"jpn":75,"fra":150}
 MAX_LATENCY={"lax":185,"jpn":80,"fra":200}
+STABILITY_ATTEMPTS=5
+MAX_SPREAD_MS=25
 BATCH_PAUSE_SECONDS=60
 CYCLE_LOCK=asyncio.Lock()
 
@@ -136,15 +138,15 @@ def _run_batch(engine,ips,batch_no,quality,day):
     try:
         started=time.monotonic()
         latency_limit=MAX_LATENCY[engine.family]
-        results=scan_batch(ips,TCP_ATTEMPTS,TCP_CONCURRENCY,TCP_TIMEOUT,latency_limit)
-        # Every target contributes its measured TCP success/loss to daily quality.
-        # Four successful connections are required for a candidate; any loss
-        # invalidates that day's permanent-library qualification.
+        attempts=STABILITY_ATTEMPTS if engine.family in ("lax","fra") else TCP_ATTEMPTS
+        max_spread=MAX_SPREAD_MS if engine.family in ("lax","fra") else None
+        results=scan_batch(ips,attempts,TCP_CONCURRENCY,TCP_TIMEOUT,latency_limit,max_spread)
+        # Every target contributes measured TCP quality and stability to daily history.
         for item in results:
             latency=item.get("latency")
             if latency is None:
                 latency=latency_limit+1.0
-            quality.record(item["ip"],engine.family,day,latency,item["loss"])
+            quality.record(item["ip"],engine.family,day,latency,item["loss"],item.get("latency_spread"))
         passed=[item for item in results if item.get("qualified")]
         rows=[]
         for item in sorted(passed,key=lambda x:x["latency"]):
@@ -197,26 +199,18 @@ async def run_full_cycle(engines, fra_engine=None):
         if fra_engine is not None:
             qualities["fra"]=QualityStore(DATA_DIR/"quality"/"fra.sqlite3")
         day=datetime.now(TZ).date()
-        candidates={f:_source_candidates(engines[f],qualities[f],TOTAL_TARGET//2) for f in families}
-        # Reallocate shortages only between the two production pools.
-        for family in families:
-            if sum(map(len,candidates.values()))>=TOTAL_TARGET: break
-            need=TOTAL_TARGET-sum(map(len,candidates.values()))
-            more=_source_candidates(engines[family],qualities[family],len(candidates[family])+need)
-            seen=set(candidates[family])
-            candidates[family].extend(ip for ip in more if ip not in seen)
-            candidates[family]=candidates[family][:TOTAL_TARGET-sum(len(v) for k,v in candidates.items() if k!=family)]
+        candidates={f:_source_candidates(engines[f],qualities[f],TARGETS[f]) for f in families}
         fra_errors=[]
         if fra_engine is not None:
             # FRA receives the same per-pool sample quota, outside the production 3000-target budget.
             # A bad FRA source file must not prevent either production pool from running.
             try:
-                candidates["fra"]=_source_candidates(fra_engine,qualities["fra"],TOTAL_TARGET//2)
+                candidates["fra"]=_source_candidates(fra_engine,qualities["fra"],TARGETS["fra"])
             except Exception as exc:
                 log.exception("FRA standby source preparation failed; continuing production pools")
                 candidates["fra"]=[]
                 fra_errors.append({"stage":"source","detail":str(exc)})
-        queues={f:[v[i:i+BATCH_SIZE] for i in range(0,len(v),BATCH_SIZE)] for f,v in candidates.items()}
+        queues={f:[v[i:i+BATCH_SIZES[f]] for i in range(0,len(v),BATCH_SIZES[f])] for f,v in candidates.items()}
         engines_all={**engines}
         if fra_engine is not None: engines_all["fra"]=fra_engine
         order=("lax","jpn","fra") if fra_engine is not None else families
