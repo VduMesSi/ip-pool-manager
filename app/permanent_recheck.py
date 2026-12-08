@@ -14,6 +14,8 @@ TZ = ZoneInfo("Asia/Taipei")
 RUN_TIMES = ((10, 0), (19, 0))
 FAMILY_ORDER = ("lax", "jpn", "fra")
 QUALIFICATION_LATENCY = {"lax": 165, "jpn": 50, "fra": 185}
+STABILITY_ATTEMPTS = 5
+MAX_SPREAD_MS = 25
 MAX_PERMANENT_IPS = 100
 RECHECK_LOCK = asyncio.Lock()
 
@@ -98,8 +100,10 @@ def _run_permanent_recheck():
             family, len(ips), latency_limit,
         )
         try:
+            attempts = STABILITY_ATTEMPTS if family in ("lax", "fra") else TCP_ATTEMPTS
+            max_spread = MAX_SPREAD_MS if family in ("lax", "fra") else None
             results = scan_batch(
-                ips, TCP_ATTEMPTS, TCP_CONCURRENCY, TCP_TIMEOUT, latency_limit,
+                ips, attempts, TCP_CONCURRENCY, TCP_TIMEOUT, latency_limit, max_spread,
             )
             if len(results) != len(ips):
                 raise RuntimeError(
@@ -133,6 +137,7 @@ def _run_permanent_recheck():
                 latency = latency_limit + 1.0
             records.append((
                 item["ip"], family, day, latency, item.get("loss", 100.0),
+                item.get("latency_spread"),
             ))
         stores[family].record_many(records)
         recorded = len(records)
