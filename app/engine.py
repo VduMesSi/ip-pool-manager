@@ -174,7 +174,7 @@ class PoolEngine:
             finally:
                 temp.unlink(missing_ok=True)
             log.info("%s TCP/443 scan: targets=%d passed=%d attempts=%d",
-                     self.family, len(sampled), len(qualified), TCP_ATTEMPTS)
+                     self.family, len(sampled), len(qualified), attempts)
             return {"ok": True, "targets": len(sampled), "candidates": len(qualified),
                     "failed": len(results) - len(qualified)}
         except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
