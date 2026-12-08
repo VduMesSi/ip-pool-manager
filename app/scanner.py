@@ -29,7 +29,7 @@ def _test_once(ip, timeout):
                 pass
 
 
-def _test_ip(ip, attempts, timeout, latency_limit):
+def _test_ip(ip, attempts, timeout, latency_limit, max_spread=None):
     """Run the same TCP-only probe policy for ipv60 and ipv6."""
     if attempts < 1 or timeout <= 0:
         raise ValueError("invalid TCP probe parameters")
@@ -40,10 +40,16 @@ def _test_ip(ip, attempts, timeout, latency_limit):
     received = len(good)
     loss = (attempts - received) * 100.0 / attempts
     first_failure = next((item for item in samples if not item["ok"]), None)
-    qualified = received == attempts and latency is not None and latency < latency_limit
+    min_latency = min(tcp_times) if tcp_times else None
+    max_latency = max(tcp_times) if tcp_times else None
+    latency_spread = (max_latency - min_latency) if min_latency is not None else None
+    stable = max_spread is None or (received == attempts and latency_spread is not None and latency_spread <= max_spread)
+    qualified = received == attempts and latency is not None and latency < latency_limit and stable
     return {
         "ip": ip, "host": "", "hosts_tried": [],
         "sent": attempts, "received": received, "loss": loss,
+        "min_latency": min_latency, "max_latency": max_latency,
+        "latency_spread": latency_spread,
         "latency": latency, "tcp_ms": latency,
         "tls_ms": None, "ttfb_ms": None, "https_ms": None,
         "status": "", "stage": "tcp",
@@ -53,18 +59,18 @@ def _test_ip(ip, attempts, timeout, latency_limit):
     }
 
 
-def test_ip(ip, attempts, timeout, latency_limit):
-    return _test_ip(ip, attempts, timeout, latency_limit)
+def test_ip(ip, attempts, timeout, latency_limit, max_spread=None):
+    return _test_ip(ip, attempts, timeout, latency_limit, max_spread)
 
 
-def scan_batch(ips, attempts, concurrency, timeout, latency_limit):
+def scan_batch(ips, attempts, concurrency, timeout, latency_limit, max_spread=None):
     """Scan a batch using one identical TCP/443 policy for both IPv6 pools."""
     if attempts < 1 or concurrency < 1 or timeout <= 0:
         raise ValueError("invalid TCP scan parameters")
     results = []
     with ThreadPoolExecutor(max_workers=concurrency) as executor:
         futures = [
-            executor.submit(_test_ip, ip, attempts, timeout, latency_limit)
+            executor.submit(_test_ip, ip, attempts, timeout, latency_limit, max_spread)
             for ip in ips
         ]
         for future in futures:
