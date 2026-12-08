@@ -11,6 +11,8 @@ from .store import JsonStore
 from .scanner import scan_batch, CSV_HEADER
 
 log = logging.getLogger("ip-pool")
+STABILITY_ATTEMPTS = 5
+MAX_SPREAD_MS = 25
 
 FAMILIES = {
     "lax": {"source": "lax.txt", "result": "result_lax.csv", "state": "pool_state_lax.json"},
@@ -149,8 +151,10 @@ class PoolEngine:
                 sampled.append(str(ipaddress.IPv6Address(ranges[idx][0] + offset - previous)))
             sampled = list(dict.fromkeys(sampled))
             latency_limit = {"lax": 185, "jpn": 80, "fra": 200}[self.family]
+            attempts = STABILITY_ATTEMPTS if self.family in ("lax", "fra") else TCP_ATTEMPTS
+            max_spread = MAX_SPREAD_MS if self.family in ("lax", "fra") else None
             results = scan_batch(
-                sampled, TCP_ATTEMPTS, TCP_CONCURRENCY, TCP_TIMEOUT, latency_limit,
+                sampled, attempts, TCP_CONCURRENCY, TCP_TIMEOUT, latency_limit, max_spread,
             )
             qualified = [r for r in results if r.get("qualified")]
             rows = []
@@ -218,9 +222,11 @@ class PoolEngine:
         batch = fresh[:max(want * 3, want)]
         accepted = []
         if batch and want > 0:
+            attempts = STABILITY_ATTEMPTS if self.family in ("lax", "fra") else TCP_ATTEMPTS
+            max_spread = MAX_SPREAD_MS if self.family in ("lax", "fra") else None
             checks = scan_batch(
-                [ip for ip, _ in batch], TCP_ATTEMPTS, TCP_CONCURRENCY, TCP_TIMEOUT,
-                {"lax": 185, "jpn": 80, "fra": 200}[self.family],
+                [ip for ip, _ in batch], attempts, TCP_CONCURRENCY, TCP_TIMEOUT,
+                {"lax": 185, "jpn": 80, "fra": 200}[self.family], max_spread,
             )
             passed = {item["ip"] for item in checks if item.get("qualified")}
             for ip, lat in batch:
