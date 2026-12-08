@@ -18,6 +18,8 @@ class QualityStore:
                 latency_sum REAL NOT NULL DEFAULT 0,
                 samples INTEGER NOT NULL DEFAULT 0,
                 max_loss REAL NOT NULL DEFAULT 0,
+                max_spread REAL,
+                stability_samples INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY(ip, family, day)
             );
             CREATE TABLE IF NOT EXISTS permanent_ips (
@@ -30,42 +32,58 @@ class QualityStore:
             CREATE INDEX IF NOT EXISTS idx_daily_family_day
                 ON ip_daily_quality(family, day);
             """)
+            columns = {row[1] for row in db.execute("PRAGMA table_info(ip_daily_quality)")}
+            if "max_spread" not in columns:
+                db.execute("ALTER TABLE ip_daily_quality ADD COLUMN max_spread REAL")
+            if "stability_samples" not in columns:
+                db.execute("ALTER TABLE ip_daily_quality ADD COLUMN stability_samples INTEGER NOT NULL DEFAULT 0")
     def _connect(self):
         db=sqlite3.connect(self.path, timeout=30)
         db.row_factory=sqlite3.Row
         return db
-    def record(self, ip, family, day, latency, loss=0.0):
-        self.record_many([(ip, family, day, latency, loss)])
+    def record(self, ip, family, day, latency, loss=0.0, spread=None):
+        self.record_many([(ip, family, day, latency, loss, spread)])
 
     def record_many(self, records):
         """Atomically append a batch of samples and update qualification states."""
         prepared = []
-        for ip, family, day, latency, loss in records:
+        for record in records:
+            if len(record) == 5:
+                ip, family, day, latency, loss = record
+                spread = None
+            else:
+                ip, family, day, latency, loss, spread = record
             parsed = ipaddress.ip_address(ip)
             if (family.startswith("ipv4")) != (parsed.version == 4):
                 continue
             day = day.isoformat() if hasattr(day, "isoformat") else str(day)
-            prepared.append((str(parsed), family, day, float(latency), float(loss)))
+            prepared.append((str(parsed), family, day, float(latency), float(loss),
+                             None if spread is None else float(spread)))
 
         if not prepared:
             return
 
         with self.lock, self._connect() as db:
-            for ip, family, day, latency, loss in prepared:
+            for ip, family, day, latency, loss, spread in prepared:
                 db.execute("""
-                  INSERT INTO ip_daily_quality(ip,family,day,latency_sum,samples,max_loss)
-                  VALUES(?,?,?,?,1,?)
+                  INSERT INTO ip_daily_quality(ip,family,day,latency_sum,samples,max_loss,max_spread,stability_samples)
+                  VALUES(?,?,?,?,1,?,?,?)
                   ON CONFLICT(ip,family,day) DO UPDATE SET
                     latency_sum=latency_sum+excluded.latency_sum,
                     samples=samples+1,
-                    max_loss=MAX(max_loss,excluded.max_loss)
-                """, (ip, family, day, latency, loss))
+                    max_loss=MAX(max_loss,excluded.max_loss),
+                    max_spread=CASE
+                      WHEN excluded.stability_samples=0 THEN ip_daily_quality.max_spread
+                      WHEN ip_daily_quality.stability_samples=0 THEN excluded.max_spread
+                      ELSE MAX(ip_daily_quality.max_spread,excluded.max_spread) END,
+                    stability_samples=stability_samples+excluded.stability_samples
+                """, (ip, family, day, latency, loss, spread, 1 if spread is not None else 0))
                 self._qualify(db, ip, family, day)
     def _qualify(self, db, ip, family, day):
         end=date.fromisoformat(day)
         start=end-timedelta(days=6)
         rows=db.execute("""
-          SELECT day, latency_sum, samples, max_loss FROM ip_daily_quality
+          SELECT day, latency_sum, samples, max_loss, max_spread, stability_samples FROM ip_daily_quality
           WHERE ip=? AND family=? AND day BETWEEN ? AND ?
           ORDER BY day
         """,(ip,family,start.isoformat(),end.isoformat())).fetchall()
@@ -80,6 +98,11 @@ class QualityStore:
             if latency_limit is None:
                 raise ValueError(f"unknown quality family: {family}")
             if row["latency_sum"]/row["samples"] >= latency_limit or row["max_loss"] > 0:
+                eligible=False; break
+            if family in ("lax", "fra") and (
+                row["stability_samples"] < row["samples"]
+                or row["max_spread"] is None or row["max_spread"] > 25
+            ):
                 eligible=False; break
         existing=db.execute("SELECT first_qualified_at FROM permanent_ips WHERE ip=? AND family=?",(ip,family)).fetchone()
         if eligible:
