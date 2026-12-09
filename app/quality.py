@@ -99,11 +99,6 @@ class QualityStore:
                 raise ValueError(f"unknown quality family: {family}")
             if row["latency_sum"]/row["samples"] >= latency_limit or row["max_loss"] > 0:
                 eligible=False; break
-            if family in ("lax", "fra") and (
-                row["stability_samples"] < row["samples"]
-                or row["max_spread"] is None or row["max_spread"] > 25
-            ):
-                eligible=False; break
         existing=db.execute("SELECT first_qualified_at FROM permanent_ips WHERE ip=? AND family=?",(ip,family)).fetchone()
         if eligible:
             first=existing["first_qualified_at"] if existing else end.isoformat()
