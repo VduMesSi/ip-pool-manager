@@ -87,8 +87,8 @@ class TCPProbeTests(unittest.TestCase):
         result = scan_batch(["2001:db8::1", "2001:db8::2"], 4, 2, 3.0, 120)
         self.assertEqual(len(result), 2)
         self.assertEqual(test_ip.call_count, 2)
-        self.assertEqual(test_ip.call_args_list[0].args[1:], (4, 3.0, 120))
-        self.assertEqual(test_ip.call_args_list[1].args[1:], (4, 3.0, 120))
+        self.assertEqual(test_ip.call_args_list[0].args[1:], (4, 3.0, 120, None))
+        self.assertEqual(test_ip.call_args_list[1].args[1:], (4, 3.0, 120, None))
 
 
 if __name__ == "__main__":
