@@ -20,7 +20,7 @@ BATCH_SIZES={"lax":150,"jpn":75,"fra":150}
 MAX_LATENCY={"lax":185,"jpn":80,"fra":200}
 STABILITY_ATTEMPTS=5
 MAX_SPREAD_MS=25
-BATCH_PAUSE_SECONDS=60
+BATCH_PAUSE_SECONDS=90
 CYCLE_LOCK=asyncio.Lock()
 
 def _read_source(path, version):
