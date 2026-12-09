@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from app.config import TCP_ATTEMPTS, TCP_CONCURRENCY, TCP_TIMEOUT
-from app.scheduler import MAX_LATENCY, _run_batch
+from app.scheduler import BATCH_PAUSE_SECONDS, MAX_LATENCY, STABILITY_ATTEMPTS, MAX_SPREAD_MS, _run_batch
 
 
 class SchedulerTCPQualityTests(unittest.TestCase):
@@ -24,8 +24,11 @@ class SchedulerTCPQualityTests(unittest.TestCase):
             quality = Mock()
             with patch("app.scheduler.scan_batch", return_value=[result]) as scan:
                 _run_batch(engine, [ip], 1, quality, day)
+            expected_attempts = STABILITY_ATTEMPTS if family in ("lax", "fra") else TCP_ATTEMPTS
+            expected_spread = MAX_SPREAD_MS if family in ("lax", "fra") else None
             scan.assert_called_once_with(
-                [ip], TCP_ATTEMPTS, TCP_CONCURRENCY, TCP_TIMEOUT, MAX_LATENCY[family]
+                [ip], expected_attempts, TCP_CONCURRENCY, TCP_TIMEOUT,
+                MAX_LATENCY[family], expected_spread
             )
             return quality, ip, day
 
@@ -38,7 +41,7 @@ class SchedulerTCPQualityTests(unittest.TestCase):
                     "qualified": False,
                 }
                 quality, ip, day = self._run(family, result)
-                quality.record.assert_called_once_with(ip, family, day, 18.0, 25.0)
+                quality.record_many.assert_called_once_with([(ip, family, day, 18.0, 25.0, None)])
 
     def test_both_pools_record_total_tcp_failure_as_full_loss(self):
         for family in ("lax", "jpn"):
@@ -49,9 +52,9 @@ class SchedulerTCPQualityTests(unittest.TestCase):
                     "qualified": False,
                 }
                 quality, ip, day = self._run(family, result)
-                quality.record.assert_called_once_with(
-                    ip, family, day, MAX_LATENCY[family] + 1.0, 100.0
-                )
+                quality.record_many.assert_called_once_with([
+                    (ip, family, day, MAX_LATENCY[family] + 1.0, 100.0, None)
+                ])
 
 
 if __name__ == "__main__":
