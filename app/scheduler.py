@@ -141,12 +141,22 @@ def _run_batch(engine,ips,batch_no,quality,day):
         attempts=STABILITY_ATTEMPTS if engine.family in ("lax","fra") else TCP_ATTEMPTS
         max_spread=MAX_SPREAD_MS if engine.family in ("lax","fra") else None
         results=scan_batch(ips,attempts,TCP_CONCURRENCY,TCP_TIMEOUT,latency_limit,max_spread)
-        # Every target contributes measured TCP quality and stability to daily history.
+        if len(results) != len(ips):
+            raise RuntimeError(
+                f"incomplete scan result: expected {len(ips)}, got {len(results)}"
+            )
+        # Persist one completed batch in one SQLite transaction. A failed write
+        # rolls back the whole batch instead of leaving partial daily history.
+        records=[]
         for item in results:
             latency=item.get("latency")
             if latency is None:
                 latency=latency_limit+1.0
-            quality.record(item["ip"],engine.family,day,latency,item["loss"],item.get("latency_spread"))
+            records.append((
+                item["ip"],engine.family,day,latency,item["loss"],
+                item.get("latency_spread"),
+            ))
+        quality.record_many(records)
         passed=[item for item in results if item.get("qualified")]
         rows=[]
         for item in sorted(passed,key=lambda x:x["latency"]):
@@ -199,13 +209,29 @@ async def run_full_cycle(engines, fra_engine=None):
         if fra_engine is not None:
             qualities["fra"]=QualityStore(DATA_DIR/"quality"/"fra.sqlite3")
         day=datetime.now(TZ).date()
-        candidates={f:_source_candidates(engines[f],qualities[f],TARGETS[f]) for f in families}
+        try:
+            candidates={f:_source_candidates(engines[f],qualities[f],TARGETS[f]) for f in families}
+        except Exception as exc:
+            log.exception("production source preparation failed; cycle stopped before scanning")
+            return {"ok":False,"reason":"source_preparation_failed","detail":str(exc)}
+        insufficient={
+            f:{"required":TARGETS[f],"available":len(candidates[f])}
+            for f in families if len(candidates[f]) < TARGETS[f]
+        }
+        if insufficient:
+            log.error("production sample quota not met; cycle stopped before scanning: %s",insufficient)
+            return {"ok":False,"reason":"insufficient_scan_targets","families":insufficient}
         fra_errors=[]
         if fra_engine is not None:
             # FRA receives the same per-pool sample quota, outside the production 3000-target budget.
             # A bad FRA source file must not prevent either production pool from running.
             try:
                 candidates["fra"]=_source_candidates(fra_engine,qualities["fra"],TARGETS["fra"])
+                if len(candidates["fra"]) < TARGETS["fra"]:
+                    detail=f"insufficient FRA source IPs: required={TARGETS['fra']} available={len(candidates['fra'])}"
+                    log.error(detail)
+                    fra_errors.append({"stage":"source","detail":detail})
+                    candidates["fra"]=[]
             except Exception as exc:
                 log.exception("FRA standby source preparation failed; continuing production pools")
                 candidates["fra"]=[]
@@ -227,7 +253,7 @@ async def run_full_cycle(engines, fra_engine=None):
                  len(candidates.get("fra",[])),len(schedule))
         completed=[]
         for index,(family,ips) in enumerate(schedule,1):
-            if not _internet_ok():
+            if not await asyncio.to_thread(_internet_ok):
                 log.error("cycle aborted before batch %d: WAN check failed",index)
                 return {"ok":False,"reason":"outbound_connectivity_lost","completed_batches":completed,
                         "fra_standby":{"targets":len(candidates.get("fra",[])),"errors":fra_errors}}
