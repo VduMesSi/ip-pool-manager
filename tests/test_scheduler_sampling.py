@@ -4,7 +4,7 @@ import unittest
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 import ipaddress
 
 from app.scheduler import _random_source_ips, _run_batch
@@ -57,7 +57,7 @@ class BatchResultIntegrityTests(unittest.TestCase):
                 scan_lock=threading.Lock(),
                 result=Path(directory) / "result.csv",
             )
-            quality = SimpleNamespace(record_many=unittest.mock.Mock())
+            quality = SimpleNamespace(record_many=Mock())
             wrong_results = [
                 {"ip": "2001:db8::2", "loss": 0, "latency": 10},
                 {"ip": "2001:db8::2", "loss": 0, "latency": 10},
