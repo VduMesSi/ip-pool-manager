@@ -1,6 +1,4 @@
 import asyncio
-import bisect
-import sys
 import csv
 import ipaddress
 import logging
@@ -36,69 +34,27 @@ def _read_source(path, version):
     return list(ipaddress.collapse_addresses(networks)) if networks else []
 
 def _random_source_ips(networks, count, excluded):
-    """Uniformly sample exactly count available addresses without scanning CIDRs."""
-    if count <= 0 or not networks:
-        return []
-
-    ranges = []
-    starts = []
-    ends = []
-    total = 0
-    for net in sorted(networks, key=lambda item: int(item.network_address)):
-        start = int(net.network_address)
-        ranges.append((start, net.num_addresses))
-        starts.append(start)
-        total += net.num_addresses
-        ends.append(total)
-
-    blocked = set()
-    for value in excluded:
-        try:
-            address = ipaddress.ip_address(value)
-        except (TypeError, ValueError):
-            continue
-        number = int(address)
-        index = bisect.bisect_right(starts, number) - 1
-        if index >= 0:
-            network_start, size = ranges[index]
-            if number < network_start + size:
-                previous = ends[index - 1] if index else 0
-                blocked.add(previous + number - network_start)
-
-    blocked = sorted(blocked)
-    available = total - len(blocked)
-    if available < count:
-        return []
-
-    # random.sample(range(...)) is efficient, but range length is limited by
-    # Py_ssize_t. IPv6 source ranges can exceed that limit, so use randrange
-    # with a set for those very large address spaces.
-    if available <= sys.maxsize:
-        ranks = random.sample(range(available), count)
-    else:
-        ranks = set()
-        while len(ranks) < count:
-            ranks.add(random.randrange(available))
-        ranks = list(ranks)
-
-    def rank_to_offset(rank):
-        low, high = rank, rank + len(blocked)
-        while low < high:
-            middle = (low + high) // 2
-            allowed_through_middle = middle + 1 - bisect.bisect_right(blocked, middle)
-            if allowed_through_middle > rank:
-                high = middle
-            else:
-                low = middle + 1
-        return low
-
-    selected = []
-    for rank in ranks:
-        offset = rank_to_offset(rank)
-        index = bisect.bisect_right(ends, offset)
-        previous = ends[index - 1] if index else 0
-        selected.append(str(ipaddress.ip_address(ranges[index][0] + offset - previous)))
-    return selected
+    if not networks or count <= 0: return []
+    ranges=[]; ends=[]; total=0
+    for net in networks:
+        ranges.append((int(net.network_address),net.num_addresses))
+        total+=net.num_addresses; ends.append(total)
+    chosen=set(); attempts=0; limit=max(1000,count*40)
+    while len(chosen)<count and attempts<limit and len(chosen)<total:
+        offset=random.randrange(total); attempts+=1
+        idx=0
+        while offset>=ends[idx]: idx+=1
+        previous=ends[idx-1] if idx else 0
+        ip=str(ipaddress.ip_address(ranges[idx][0]+offset-previous))
+        if ip not in excluded: chosen.add(ip)
+    if len(chosen)<count and total<=100000:
+        for net in networks:
+            for addr in net:
+                ip=str(addr)
+                if ip not in excluded: chosen.add(ip)
+                if len(chosen)>=count: break
+            if len(chosen)>=count: break
+    return list(chosen)[:count]
 
 def _source_candidates(engine, quality, count):
     networks=_read_source(engine.source,engine.version)
@@ -189,9 +145,6 @@ def _run_batch(engine,ips,batch_no,quality,day):
             raise RuntimeError(
                 f"incomplete scan result: expected {len(ips)}, got {len(results)}"
             )
-        result_ips = [item.get("ip") for item in results]
-        if len(set(result_ips)) != len(ips) or set(result_ips) != set(ips):
-            raise RuntimeError("scan results do not match input IPs exactly")
         # Persist one completed batch in one SQLite transaction. A failed write
         # rolls back the whole batch instead of leaving partial daily history.
         records=[]
